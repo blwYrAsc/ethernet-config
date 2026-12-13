@@ -140,13 +140,23 @@ class EthernetHelper(private val context: Context) {
 
         val isConnected = ethIface?.isUp == true
 
+        // Ethernet values must come from the Ethernet network itself. Taking them from
+        // the active network leaks Wi-Fi DHCP gateway/DNS into the eth0 rows.
+        val ethLinkProps = ethIface?.name?.let { getEthernetLinkProperties(it) }
+        val shownLinkProps = if (ethIface != null) ethLinkProps else activeLinkProps
+
         return NetworkStatus(
             connected = isConnected,
             interfaceName = ethIface?.name ?: activeLinkProps?.interfaceName,
-            ipAddress = ethIface?.addresses?.firstOrNull() ?: activeLinkProps?.linkAddresses?.firstOrNull { it.address is java.net.Inet4Address }?.address?.hostAddress,
-            gateway = activeLinkProps?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }?.gateway?.hostAddress,
-            dns = activeLinkProps?.dnsServers?.mapNotNull { if (it is java.net.Inet4Address) it.hostAddress else null } ?: emptyList(),
-            linkProperties = activeLinkProps,
+            ipAddress = ethIface?.addresses?.firstOrNull()
+                ?: shownLinkProps?.linkAddresses?.firstOrNull { it.address is java.net.Inet4Address }?.address?.hostAddress,
+            gateway = shownLinkProps?.routes
+                ?.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }
+                ?.gateway?.hostAddress,
+            dns = shownLinkProps?.dnsServers
+                ?.mapNotNull { if (it is java.net.Inet4Address) it.hostAddress else null }
+                ?: emptyList(),
+            linkProperties = shownLinkProps,
             allInterfaces = allInterfaces,
             networkRegistered = ethIface?.name?.let { isEthernetNetworkRegistered(it) } ?: false
         )
