@@ -82,7 +82,7 @@ class NetworkManagementUserService : Binder() {
 
         } catch (t: Throwable) {
             Log.e(TAG, "Binder operation failed", t)
-            replyError("BINDER", "onTransact", t)
+            replyError(classify(t), "onTransact", t)
         }
 
         out.writeNoException()
@@ -593,14 +593,25 @@ class NetworkManagementUserService : Binder() {
 
         Log.e(TAG, "stage=$stage failed", cause)
 
-        val kind = when (cause) {
+        return replyError(classify(cause), stage, cause)
+    }
+
+    private fun classify(throwable: Throwable): String {
+        val cause = if (throwable is InvocationTargetException &&
+            throwable.targetException != null
+        ) {
+            throwable.targetException
+        } else {
+            throwable
+        }
+
+        return when (cause) {
             is SecurityException -> "SECURITY"
             is IllegalArgumentException -> "INVALID"
             is UnsupportedOperationException -> "UNSUPPORTED"
+            is ClassNotFoundException, is NoSuchMethodException, is NoSuchFieldException -> "UNSUPPORTED"
             else -> "ERROR"
         }
-
-        return replyError(kind, stage, cause)
     }
 
     private fun replyError(kind: String, stage: String, throwable: Throwable): String {
