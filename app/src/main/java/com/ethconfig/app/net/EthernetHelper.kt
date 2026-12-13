@@ -233,7 +233,9 @@ class EthernetHelper(private val context: Context) {
 
                 // The address alone does not prove the system-side result: read what
                 // ConnectivityService actually holds for this interface.
-                val registered = isEthernetNetworkRegistered(iface)
+                // The EthernetNetworkFactory creates its agent a moment after the
+                // address lands on the interface, so poll instead of sampling once.
+                val registered = awaitEthernetRegistration(iface, attempts = 6, intervalMs = 700L)
                 val linkProperties = getEthernetLinkProperties(iface)
                 val hasGateway = linkProperties?.routes?.any {
                     it.isDefaultRoute && it.gateway is java.net.Inet4Address

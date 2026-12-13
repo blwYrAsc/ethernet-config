@@ -346,9 +346,12 @@ class NetworkManagementUserService : Binder() {
         val commands = listOf(
             "ip -4 addr show dev $iface",
             "ip route show dev $iface",
+            "dumpsys ethernet | grep -oE 'networkAgent: [^,]{0,60}'",
+            "dumpsys ethernet | grep -c 'Tracking interfaces'",
             "dumpsys ethernet | grep -iE 'IP Configurations|Network Capabilities|Tracking interfaces|networkAgent|LinkProperties|up: (true|false)'",
             "dumpsys connectivity | grep -m 6 -iE 'Active default network|Ethernet CONNECTED'",
             "cmd ethernet",
+            "dumpsys package com.android.settings | grep -iE 'ethernet' | head -n 6",
             "settings list global | grep -i ethernet | head -n 10",
             "logcat -d -s NetCfg:E | grep -E 'RESULT=|STAGE=|built config|Operation=|MESSAGE=' | tail -n 30"
         )
