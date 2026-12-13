@@ -5,6 +5,7 @@ import android.os.IBinder
 import android.os.Parcel
 import android.util.Log
 import androidx.annotation.Keep
+import java.lang.reflect.Modifier
 import java.net.InetAddress
 
 @Keep
@@ -29,19 +30,24 @@ class NetworkManagementUserService : Binder() {
 
         try {
             val op = data.readInt()
-            val iface = requireNotNull(data.readString())
 
-            Log.e(TAG, "Operation=$op interface=$iface")
+            Log.e(TAG, "Operation=$op")
 
             val result = when (op) {
                 OP_SET_IPV4 -> {
+                    val iface = requireNotNull(data.readString())
                     val ip = requireNotNull(data.readString())
                     val prefix = data.readInt()
 
                     setIpv4(iface, ip, prefix)
                 }
 
-                OP_CLEAR -> clearAddresses(iface)
+                OP_CLEAR -> {
+                    val iface = requireNotNull(data.readString())
+                    clearAddresses(iface)
+                }
+
+                OP_DIAGNOSTICS -> inspectEthernetApi()
 
                 else -> error("Unknown operation: $op")
             }
@@ -157,6 +163,97 @@ class NetworkManagementUserService : Binder() {
         return "Addresses cleared on $iface (DHCP is not restarted)"
     }
 
+    private fun inspectEthernetApi(): String {
+        val sb = StringBuilder()
+
+        fun line(message: String) {
+            Log.e(TAG, message)
+            sb.appendLine(message)
+        }
+
+        line("=== Ethernet API diagnostics start ===")
+
+        try {
+            val serviceManager = Class.forName("android.os.ServiceManager")
+
+            val binder = serviceManager
+                .getMethod("getService", String::class.java)
+                .invoke(null, "ethernet") as? IBinder
+
+            line("ServiceManager.getService(\"ethernet\") = ${binder != null}")
+
+            if (binder != null) {
+                val stub = Class.forName("android.net.IEthernetManager\$Stub")
+
+                val service = stub
+                    .getMethod("asInterface", IBinder::class.java)
+                    .invoke(null, binder)
+
+                line("IEthernetManager.asInterface = ${service?.javaClass?.name}")
+            }
+        } catch (t: Throwable) {
+            line("ethernet service lookup failed: ${t.javaClass.name}: ${t.message}")
+        }
+
+        val classes = listOf(
+            "android.net.IEthernetManager",
+            "android.net.IEthernetManager\$Stub",
+            "android.net.EthernetManager",
+            "android.net.IpConfiguration",
+            "android.net.StaticIpConfiguration",
+            "android.net.LinkProperties",
+            "android.net.LinkAddress",
+            "android.net.RouteInfo",
+            "android.net.ProxyInfo",
+            "android.net.IpConfiguration\$IpAssignment",
+            "android.net.IpConfiguration\$ProxySettings"
+        )
+
+        for (className in classes) {
+            line("--- $className ---")
+
+            try {
+                val clazz = Class.forName(className)
+
+                line("modifiers=${Modifier.toString(clazz.modifiers)}")
+                line("super=${clazz.superclass?.name}")
+                line("interfaces=${clazz.interfaces.joinToString { it.name }}")
+
+                clazz.constructors.forEach { ctor ->
+                    line(
+                        "ctor: ${ctor.toGenericString()} | " +
+                                "annotations=${ctor.annotations.joinToString()}"
+                    )
+                }
+
+                clazz.declaredMethods
+                    .sortedBy { it.name }
+                    .forEach { method ->
+                        line(
+                            "method: ${method.toGenericString()} | " +
+                                    "annotations=${method.annotations.joinToString()}"
+                        )
+                    }
+
+                clazz.declaredFields
+                    .sortedBy { it.name }
+                    .forEach { field ->
+                        line(
+                            "field: ${field.toGenericString()} | " +
+                                    "annotations=${field.annotations.joinToString()}"
+                        )
+                    }
+
+            } catch (t: Throwable) {
+                line("FAILED: ${t.javaClass.name}: ${t.message}")
+            }
+        }
+
+        line("=== Ethernet API diagnostics end ===")
+
+        return sb.toString()
+    }
+
     private fun validateInterface(iface: String) {
         require(
             iface.matches(Regex("[A-Za-z0-9_.-]{1,32}"))
@@ -202,5 +299,6 @@ class NetworkManagementUserService : Binder() {
 
         const val OP_SET_IPV4 = 1
         const val OP_CLEAR = 2
+        const val OP_DIAGNOSTICS = 3
     }
 }

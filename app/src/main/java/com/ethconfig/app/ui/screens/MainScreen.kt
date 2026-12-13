@@ -1,6 +1,7 @@
 package com.ethconfig.app.ui.screens
 
 import android.net.http.SslError
+import android.util.Log
 import android.webkit.SslErrorHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -22,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -30,7 +32,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ethconfig.app.net.EthernetHelper
 import com.ethconfig.app.net.SshHelper
+import com.ethconfig.app.shell.ShizukuNetworkManager
 import com.ethconfig.app.ui.MainViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,7 +50,7 @@ fun MainScreen(viewModel: MainViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { 
+                title = {
                     Text(
                         when {
                             state.showWebView -> "🌍 Web Management"
@@ -55,11 +59,11 @@ fun MainScreen(viewModel: MainViewModel) {
                             else -> "🌐 Ethernet Config"
                         },
                         fontWeight = FontWeight.Bold
-                    ) 
+                    )
                 },
                 navigationIcon = {
                     if (state.showWebView || state.showTools || state.showSsh) {
-                        IconButton(onClick = { 
+                        IconButton(onClick = {
                             if (state.showWebView) viewModel.setWebViewVisible(false)
                             else if (state.showSsh) viewModel.setSshVisible(false)
                             else viewModel.setToolsVisible(false)
@@ -140,7 +144,7 @@ private fun ToolsScreen(state: MainViewModel.UiState, viewModel: MainViewModel) 
 private fun StatusCard(state: MainViewModel.UiState, viewModel: MainViewModel) {
     val status = state.networkStatus
     val isConnected = status?.connected == true
-    
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
@@ -163,8 +167,8 @@ private fun StatusCard(state: MainViewModel.UiState, viewModel: MainViewModel) {
                 Column {
                     Text(
                         text = if (isConnected) "Ethernet Active" else "No Ethernet Connection",
-                        fontSize = 18.sp, 
-                        fontWeight = FontWeight.Bold, 
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                     Text(
@@ -204,7 +208,7 @@ private fun InterfaceSelectionCard(state: MainViewModel.UiState, viewModel: Main
             interfaces.forEach { iface ->
                 val isSelected = state.selectedInterface == iface.name
                 val icon = if (iface.type == EthernetHelper.InterfaceType.WIFI) "📶" else "🖥"
-                
+
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -222,14 +226,14 @@ private fun InterfaceSelectionCard(state: MainViewModel.UiState, viewModel: Main
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "$icon ${iface.name}", 
+                                text = "$icon ${iface.name}",
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                 color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                             )
                             if (iface.addresses.isNotEmpty()) {
                                 Text(
-                                    text = iface.addresses.joinToString(), 
-                                    fontSize = 12.sp, 
+                                    text = iface.addresses.joinToString(),
+                                    fontSize = 12.sp,
                                     color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f) else Color.Gray,
                                     fontFamily = FontFamily.Monospace
                                 )
@@ -290,6 +294,9 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
     var gateway by remember { mutableStateOf("") }
     var dns by remember { mutableStateOf("") }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     LaunchedEffect(state.selectedProfile) {
         state.selectedProfile?.let {
             ip = it.ip
@@ -306,51 +313,62 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
         Column(modifier = Modifier.padding(20.dp)) {
             Text("⚙️ Static IP Configuration", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
             Spacer(Modifier.height(16.dp))
-            
+
             OutlinedTextField(
-                value = ip, 
-                onValueChange = { ip = it }, 
-                label = { Text("IP Address") }, 
+                value = ip,
+                onValueChange = { ip = it },
+                label = { Text("IP Address") },
                 placeholder = { Text("e.g. 192.168.1.100") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
             Spacer(Modifier.height(12.dp))
-            
+
             Row {
                 OutlinedTextField(
-                    value = prefix, 
-                    onValueChange = { prefix = it }, 
-                    label = { Text("Prefix") }, 
+                    value = prefix,
+                    onValueChange = { prefix = it },
+                    label = { Text("Prefix") },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
                 Spacer(Modifier.width(12.dp))
                 OutlinedTextField(
-                    value = gateway, 
-                    onValueChange = { gateway = it }, 
-                    label = { Text("Gateway") }, 
+                    value = gateway,
+                    onValueChange = { gateway = it },
+                    label = { Text("Gateway") },
                     modifier = Modifier.weight(2f),
                     shape = RoundedCornerShape(12.dp)
                 )
             }
             Spacer(Modifier.height(12.dp))
-            
+
             OutlinedTextField(
-                value = dns, 
-                onValueChange = { dns = it }, 
-                label = { Text("Primary DNS") }, 
+                value = dns,
+                onValueChange = { dns = it },
+                label = { Text("Primary DNS") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
-            
+
             Spacer(Modifier.height(20.dp))
-            
+
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
-                    onClick = { viewModel.setStaticIp(ip, prefix.toIntOrNull() ?: 24, gateway, dns.ifBlank { gateway }) },
-                    enabled = ip.isNotBlank() && gateway.isNotBlank() && !state.configuring && state.selectedInterface != null,
+                    onClick = {
+                        // ВРЕМЕННО: диагностика Ethernet API вместо применения IP.
+                        // IP/gateway/DNS не изменяются.
+                        scope.launch {
+                            try {
+                                val result = ShizukuNetworkManager(context).inspectEthernetApi()
+                                Log.e("NetCfg", "DIAGNOSTICS RESULT:\n$result")
+                            } catch (t: Throwable) {
+                                Log.e("NetCfg", "DIAGNOSTICS FAILED", t)
+                            }
+                        }
+                    },
+                    enabled = !state.configuring,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(12.dp)
@@ -362,7 +380,7 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                     }
                 }
                 OutlinedButton(
-                    onClick = { viewModel.resetIp() }, 
+                    onClick = { viewModel.resetIp() },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(12.dp)
@@ -377,9 +395,9 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = it.message, 
-                        color = if (it.success) Color(0xFF2E7D32) else Color(0xFFC62828), 
-                        fontSize = 13.sp, 
+                        text = it.message,
+                        color = if (it.success) Color(0xFF2E7D32) else Color(0xFFC62828),
+                        fontSize = 13.sp,
                         modifier = Modifier.padding(8.dp)
                     )
                 }
@@ -428,12 +446,12 @@ private fun ContinuousPingCard(state: MainViewModel.UiState, viewModel: MainView
         Column(modifier = Modifier.padding(16.dp)) {
             Text("📡 Continuous Diagnosis (Ping)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Spacer(Modifier.height(12.dp))
-            
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
-                    value = host, 
-                    onValueChange = { host = it }, 
-                    label = { Text("Target IP / Host") }, 
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text("Target IP / Host") },
                     placeholder = { Text("e.g. 8.8.8.8") },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp),
@@ -442,10 +460,10 @@ private fun ContinuousPingCard(state: MainViewModel.UiState, viewModel: MainView
                 )
                 Spacer(Modifier.width(8.dp))
                 Button(
-                    onClick = { 
+                    onClick = {
                         if (state.isContinuousPinging) viewModel.stopContinuousPing()
                         else viewModel.startContinuousPing(host)
-                    }, 
+                    },
                     enabled = host.isNotBlank() || (state.isContinuousPinging),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -455,16 +473,16 @@ private fun ContinuousPingCard(state: MainViewModel.UiState, viewModel: MainView
                     Text(if (state.isContinuousPinging) "Stop" else "Start")
                 }
             }
-            
+
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AssistChip(
-                    onClick = { host = currentGateway; viewModel.startContinuousPing(currentGateway) }, 
+                    onClick = { host = currentGateway; viewModel.startContinuousPing(currentGateway) },
                     label = { Text("Ping Gateway") },
                     enabled = currentGateway != "Not available" && !state.isContinuousPinging
                 )
                 AssistChip(
-                    onClick = { host = "8.8.8.8"; viewModel.startContinuousPing("8.8.8.8") }, 
+                    onClick = { host = "8.8.8.8"; viewModel.startContinuousPing("8.8.8.8") },
                     label = { Text("Ping DNS (8.8.8.8)") },
                     enabled = !state.isContinuousPinging
                 )
@@ -508,7 +526,7 @@ private fun PortScanCard(state: MainViewModel.UiState, viewModel: MainViewModel)
     var host by remember { mutableStateOf(state.lastScanHost) }
     var showPorts by remember { mutableStateOf(false) }
     var portInput by remember { mutableStateOf(state.scanPorts.joinToString(", ")) }
-    
+
     LaunchedEffect(Unit) {
         if (host.isBlank()) {
             host = state.networkStatus?.gateway ?: ""
@@ -527,7 +545,6 @@ private fun PortScanCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                 }
             }
 
-            // Editable port list
             if (showPorts) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -562,21 +579,21 @@ private fun PortScanCard(state: MainViewModel.UiState, viewModel: MainViewModel)
             }
 
             Spacer(Modifier.height(8.dp))
-            
+
             OutlinedTextField(
-                value = host, 
-                onValueChange = { host = it }, 
-                label = { Text("Target IP Address") }, 
+                value = host,
+                onValueChange = { host = it },
+                label = { Text("Target IP Address") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 singleLine = true
             )
-            
+
             Spacer(Modifier.height(12.dp))
-            
+
             Button(
-                onClick = { viewModel.scanPorts(host) }, 
-                modifier = Modifier.fillMaxWidth(), 
+                onClick = { viewModel.scanPorts(host) },
+                modifier = Modifier.fillMaxWidth(),
                 enabled = !state.scanning && host.isNotBlank(),
                 shape = RoundedCornerShape(12.dp)
             ) {
@@ -588,7 +605,7 @@ private fun PortScanCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                     Text("Scan ${state.scanPorts.size} Ports")
                 }
             }
-            
+
             if (state.openServices.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 Text("Open Ports Found:", fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -601,7 +618,7 @@ private fun PortScanCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                         when (svc.type) {
                             "SSH" -> {
                                 SuggestionChip(
-                                    onClick = { 
+                                    onClick = {
                                         viewModel.setSshVisible(true, host)
                                     },
                                     label = { Text("${svc.type}:${svc.port} 🔐") },
@@ -611,7 +628,7 @@ private fun PortScanCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                             "HTTP", "HTTPS" -> {
                                 val url = if (svc.type == "HTTPS" || svc.port == 443) "https://$host:${svc.port}" else "http://$host:${svc.port}"
                                 SuggestionChip(
-                                    onClick = { 
+                                    onClick = {
                                         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
                                         intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                                         viewModel.getContext()?.startActivity(intent)
@@ -622,7 +639,7 @@ private fun PortScanCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                             }
                             else -> {
                                 SuggestionChip(
-                                    onClick = {  },
+                                    onClick = { },
                                     label = { Text("${svc.type}:${svc.port}") },
                                     icon = { Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp)) }
                                 )
@@ -756,8 +773,13 @@ private fun IpScannerCard(state: MainViewModel.UiState, viewModel: MainViewModel
                                                 else -> "${svc.type}:${svc.port}" to Color.Gray
                                             }
                                             Surface(color = color.copy(alpha = 0.15f), shape = RoundedCornerShape(4.dp)) {
-                                                Text(label, fontSize = 10.sp, color = color, fontFamily = FontFamily.Monospace,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                                Text(
+                                                    label,
+                                                    fontSize = 10.sp,
+                                                    color = color,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
                                             }
                                         }
                                     }
@@ -778,7 +800,6 @@ private fun WebViewScreen(url: String) {
             WebView(context).apply {
                 webViewClient = object : WebViewClient() {
                     override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                        // Trust self-signed certs commonly found on internal management pages
                         handler?.proceed()
                     }
                 }
@@ -798,7 +819,7 @@ private fun StatusRow(label: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp), 
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(label, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, fontWeight = FontWeight.Medium)

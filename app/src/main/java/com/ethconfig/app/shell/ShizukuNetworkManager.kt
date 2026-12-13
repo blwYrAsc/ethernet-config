@@ -23,14 +23,25 @@ class ShizukuNetworkManager(context: Context) {
         iface: String,
         ip: String,
         prefix: Int
-    ): String = transact(OP_SET_IPV4, iface, ip, prefix)
+    ): String = transact(
+        op = OP_SET_IPV4,
+        iface = iface,
+        ip = ip,
+        prefix = prefix
+    )
 
     suspend fun clearInterfaceAddresses(iface: String): String =
-        transact(OP_CLEAR, iface)
+        transact(
+            op = OP_CLEAR,
+            iface = iface
+        )
+
+    suspend fun inspectEthernetApi(): String =
+        transact(op = OP_DIAGNOSTICS)
 
     private suspend fun transact(
         op: Int,
-        iface: String,
+        iface: String? = null,
         ip: String? = null,
         prefix: Int = 0
     ): String = withContext(Dispatchers.IO) {
@@ -55,7 +66,7 @@ class ShizukuNetworkManager(context: Context) {
             )
         ).daemon(false)
             .processNameSuffix("netcfg")
-            .version(1)
+            .version(3)
 
         Log.e(TAG, "2. Binding UserService")
 
@@ -75,7 +86,10 @@ class ShizukuNetworkManager(context: Context) {
                 )
 
                 data.writeInt(op)
-                data.writeString(iface)
+
+                if (op != OP_DIAGNOSTICS) {
+                    data.writeString(requireNotNull(iface))
+                }
 
                 if (op == OP_SET_IPV4) {
                     data.writeString(requireNotNull(ip))
@@ -179,5 +193,8 @@ class ShizukuNetworkManager(context: Context) {
 
         private const val OP_CLEAR =
             NetworkManagementUserService.OP_CLEAR
+
+        private const val OP_DIAGNOSTICS =
+            NetworkManagementUserService.OP_DIAGNOSTICS
     }
 }
