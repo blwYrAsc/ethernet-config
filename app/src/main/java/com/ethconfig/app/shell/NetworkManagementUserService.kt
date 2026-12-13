@@ -254,6 +254,7 @@ class NetworkManagementUserService : Binder() {
         )
 
         Log.e(TAG, "setConfiguration: iface=$iface ip=$ip/$prefix gw=$gateway")
+        Log.e(TAG, "setConfiguration: built config $ipConfiguration")
 
         val manager = ethernetManager()
 
