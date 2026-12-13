@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.http.SslError
+import android.widget.Toast
 import android.webkit.SslErrorHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -299,14 +300,14 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
     var ip by remember { mutableStateOf("") }
     var prefix by remember { mutableStateOf("24") }
     var gateway by remember { mutableStateOf("") }
-    var dns by remember { mutableStateOf("") }
+
+    val context = LocalContext.current
 
     LaunchedEffect(state.selectedProfile) {
         state.selectedProfile?.let {
             ip = it.ip
             prefix = it.prefixLength.toString()
             gateway = it.gateway
-            dns = it.dns
         }
     }
 
@@ -348,13 +349,29 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
             }
             Spacer(Modifier.height(12.dp))
 
-            OutlinedTextField(
-                value = dns,
-                onValueChange = { dns = it },
-                label = { Text("Primary DNS") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = {
+                        val suggested = gatewayFromIp(ip.trim())
+                        if (suggested != null) {
+                            gateway = suggested
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "Enter a valid IP address first",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                ) {
+                    Text("⤵ Gateway = .1", fontSize = 12.sp)
+                }
+                Text(
+                    text = "fills the gateway from the IP, still editable",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             Spacer(Modifier.height(20.dp))
 
@@ -365,7 +382,7 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                             ip = ip.trim(),
                             prefixLength = prefix.trim().toIntOrNull() ?: 24,
                             gateway = gateway.trim(),
-                            dns = dns.trim()
+                            dns = ""
                         )
                     },
                     enabled = !state.configuring,
@@ -427,13 +444,23 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                     }
                     Text("📡 Ping gateway", fontSize = 12.sp)
                 }
-                state.pingGatewayResult?.let { result ->
-                    Text(
-                        text = result,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.weight(1f)
-                    )
+            }
+
+            state.pingGatewayResult?.let { result ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color(0xFF263238),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = result,
+                            color = Color(0xFFB0BEC5),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
                 }
             }
 
@@ -969,4 +996,15 @@ private fun StatusRow(label: String, value: String) {
         Text(label, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Text(value, color = Color.White, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
     }
+}
+
+/** Same address as the client IP, with the last octet replaced by 1. */
+private fun gatewayFromIp(ip: String): String? {
+    val parts = ip.split(".")
+    if (parts.size != 4) return null
+
+    val octets = parts.map { it.toIntOrNull() ?: return null }
+    if (octets.any { it !in 0..255 }) return null
+
+    return "${octets[0]}.${octets[1]}.${octets[2]}.1"
 }

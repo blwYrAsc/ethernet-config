@@ -255,8 +255,6 @@ class NetworkManagementUserService : Binder() {
         val gatewayAddress = InetAddress.getByName(gateway)
         require(gatewayAddress is Inet4Address) { "Invalid IPv4 gateway: $gateway" }
 
-        require(dns1.isNotBlank()) { "DNS server is required" }
-
         val ipConfiguration = buildIpConfiguration(
             static = true,
             ip = ip,
@@ -497,6 +495,11 @@ class NetworkManagementUserService : Binder() {
             .mapNotNull { it.groupValues[1].toDoubleOrNull() }
             .minOrNull()
 
+        val replyLines = output.lineSequence()
+            .filter { it.contains("time=") || it.contains("Destination Host Unreachable") || it.contains("100% packet loss") }
+            .map { it.trim().take(160) }
+            .toList()
+
         return buildString {
             appendLine("RESULT=OK")
             appendLine("STAGE=ping")
@@ -505,6 +508,7 @@ class NetworkManagementUserService : Binder() {
             appendLine("RECEIVED=$received")
             appendLine("LOSS=$loss")
             appendLine("RTT=${rtt ?: ""}")
+            appendLine("PACKETS=${replyLines.joinToString(" | ")}")
             append("RAW=")
             append(output.lineSequence().take(8).joinToString(" | "))
         }
@@ -590,7 +594,9 @@ class NetworkManagementUserService : Binder() {
                 .set(config, gateway)
 
             val dnsServers = ArrayList<InetAddress>(2)
-            dnsServers.add(InetAddress.getByName(dns1))
+            if (dns1.isNotBlank()) {
+                dnsServers.add(InetAddress.getByName(dns1))
+            }
             if (dns2.isNotBlank()) {
                 dnsServers.add(InetAddress.getByName(dns2))
             }

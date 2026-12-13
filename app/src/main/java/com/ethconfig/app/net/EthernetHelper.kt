@@ -441,10 +441,17 @@ class EthernetHelper(private val context: Context) {
         val loss = reply.fields["LOSS"] ?: "?"
         val rtt = reply.fields["RTT"].orEmpty()
 
-        return buildString {
+        val summary = buildString {
             append("$received/$sent replies, loss $loss%")
             if (rtt.isNotBlank()) append(", RTT $rtt ms")
         }
+
+        val packets = reply.fields["PACKETS"].orEmpty()
+            .split(" | ")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+
+        return if (packets.isEmpty()) summary else summary + "\n" + packets.joinToString("\n")
     }
 
     suspend fun scanPorts(host: String, ports: List<Int> = COMMON_PORTS): List<ServiceInfo> = withContext(Dispatchers.IO) {
