@@ -379,7 +379,37 @@ class NetworkManagementUserService : Binder() {
         output.appendLine("### INetworkManagementService methods")
         output.appendLine(networkManagementApiSummary())
 
+        output.appendLine("### getMiuiNetworkManager")
+        output.appendLine(miuiNetworkManagerSummary())
+
         return output.toString()
+    }
+
+    /**
+     * MIUI adds getMiuiNetworkManager() on top of AOSP INetworkManagementService.
+     * If that object exposes a config surface of its own, it is the last place a
+     * default route could come from without root.
+     */
+    private fun miuiNetworkManagerSummary(): String {
+        return try {
+            val (nmsClass, nms) = networkManagement()
+
+            val manager = nmsClass
+                .getMethod("getMiuiNetworkManager")
+                .invoke(nms)
+                ?: return "null"
+
+            val interfaces = manager.javaClass.interfaces.joinToString(",") { it.name }
+            val methods = manager.javaClass.methods
+                .map { it.name }
+                .distinct()
+                .sorted()
+                .joinToString(",")
+
+            "class=${manager.javaClass.name}\ninterfaces=$interfaces\nmethods=$methods"
+        } catch (t: Throwable) {
+            "failed: ${t.javaClass.simpleName}: ${t.message}"
+        }
     }
 
     /**
