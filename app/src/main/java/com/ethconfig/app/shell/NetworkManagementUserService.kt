@@ -393,9 +393,24 @@ class NetworkManagementUserService : Binder() {
                 dnsServers.add(InetAddress.getByName(dns2))
             }
 
-            staticIpConfigurationClass
-                .getField("dnsServers")
-                .set(config, dnsServers)
+            // dnsServers is a public final ArrayList on Android 16, so it cannot be
+            // assigned by reflection; addDnsServer() is the supported write path.
+            val addDnsServer = try {
+                staticIpConfigurationClass
+                    .getMethod("addDnsServer", InetAddress::class.java)
+            } catch (e: NoSuchMethodException) {
+                null
+            }
+
+            if (addDnsServer != null) {
+                dnsServers.forEach { server ->
+                    addDnsServer.invoke(config, server)
+                }
+            } else {
+                val dnsField = staticIpConfigurationClass.getField("dnsServers")
+                dnsField.isAccessible = true
+                dnsField.set(config, dnsServers)
+            }
 
             config
         } else {
