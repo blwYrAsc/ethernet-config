@@ -78,50 +78,77 @@ class EthernetHelper(private val context: Context) {
     /**
      * Set Static IP using specified direct IP commands.
      */
+//    suspend fun setStaticIp(ip: String, prefixLength: Int = 24, gateway: String, dns: String = gateway, customInterface: String? = null): ConfigResult {
+//        val iface = customInterface ?: getNetworkStatus().interfaceName ?: return ConfigResult(false, "", "No interface")
+//        if (getInterfaceType(iface) == InterfaceType.WIFI) return ConfigResult(false, "WIFI_REDIRECT", "Please use System Settings for Wi-Fi")
+//
+//        val commands = buildString {
+//            val subnet = ip.substringBeforeLast(".") + ".0"
+//            // 1. 先尝试删除这个 IP (防止重复设置报错)
+//            appendLine("ip rule del priority 1000 2>/dev/null")
+//            appendLine("ip rule del priority 1001 2>/dev/null")
+//            appendLine("ip addr del $ip/$prefixLength dev $iface 2>/dev/null")
+//            appendLine("ip route flush table 100 2>/dev/null")
+//
+//            // 2. 将静态 IP 附加到接口上
+//            appendLine("ip addr add $ip/$prefixLength dev $iface")
+//            appendLine("ip rule add to all lookup 100 priority 1000")
+//            appendLine("ip rule add from $ip lookup 100 priority 1001")
+//
+//            appendLine("ip route add $subnet/$prefixLength dev $iface table 100")
+//            appendLine("ip route add default via $gateway dev $iface table 100")
+//
+//            appendLine("ip route flush cache")
+//        }
+//
+//        val result = ShizukuShell.exec(commands)
+//        return if (result.success) ConfigResult(true, "", "Static IP Applied / 静态IP设置成功: $ip")
+//        else ConfigResult(false, "", "Failed / 设置失败: ${result.stderr}")
+//    }
     suspend fun setStaticIp(ip: String, prefixLength: Int = 24, gateway: String, dns: String = gateway, customInterface: String? = null): ConfigResult {
-        val iface = customInterface ?: getNetworkStatus().interfaceName ?: return ConfigResult(false, "", "No interface")
-        if (getInterfaceType(iface) == InterfaceType.WIFI) return ConfigResult(false, "WIFI_REDIRECT", "Please use System Settings for Wi-Fi")
-
-        val commands = buildString {
-            val subnet = ip.substringBeforeLast(".") + ".0"
-            // 1. 先尝试删除这个 IP (防止重复设置报错)
-            appendLine("ip rule del priority 1000 2>/dev/null")
-            appendLine("ip rule del priority 1001 2>/dev/null")
-            appendLine("ip addr del $ip/$prefixLength dev $iface 2>/dev/null")
-            appendLine("ip route flush table 100 2>/dev/null")
-
-            // 2. 将静态 IP 附加到接口上
-            appendLine("ip addr add $ip/$prefixLength dev $iface")
-            appendLine("ip rule add to all lookup 100 priority 1000")
-            appendLine("ip rule add from $ip lookup 100 priority 1001")
-
-            appendLine("ip route add $subnet/$prefixLength dev $iface table 100")
-            appendLine("ip route add default via $gateway dev $iface table 100")
-
-            appendLine("ip route flush cache")
+        val iface = customInterface ?: getNetworkStatus().interfaceName
+        ?: return ConfigResult(false, "", "No interface")
+        if (getInterfaceType(iface) == InterfaceType.WIFI) {
+            return ConfigResult(false, "WIFI_REDIRECT", "Please use System Settings for Wi-Fi")
         }
-
-        val result = ShizukuShell.exec(commands)
-        return if (result.success) ConfigResult(true, "", "Static IP Applied / 静态IP设置成功: $ip")
-        else ConfigResult(false, "", "Failed / 设置失败: ${result.stderr}")
+        return try {
+            val applied = com.ethconfig.app.shell.ShizukuNetworkManager(context)
+                .setStaticIpv4(iface, ip, prefixLength)
+            ConfigResult(true, "", "Interface address applied: $applied; gateway/DNS and Android LinkProperties not changed")
+        } catch (e: Exception) {
+            Log.e(TAG, "setStaticIp failed", e)
+            ConfigResult(false, "", "Static IP failed: ${e.message ?: e.javaClass.simpleName}")
+        }
     }
 
-    suspend fun resetIp(customInterface: String? = null): ConfigResult {
-        val iface = customInterface ?: getNetworkStatus().interfaceName ?: return ConfigResult(false, "", "No interface")
-        val commands = buildString {
-            // 清除所有手动设置的 IP 和路由
-            appendLine("ip rule del priority 1000 2>/dev/null")
-            appendLine("ip rule del priority 1001 2>/dev/null")
-            appendLine("ip addr flush dev $iface")
-            appendLine("ip route flush dev $iface")
-
-            appendLine("ip link set $iface down")
-            appendLine("sleep 1")
-            appendLine("ip link set $iface up")
-        }
-        val result = ShizukuShell.exec(commands)
-        return ConfigResult(result.success, "", "DHCP Restored / 已恢复自动获取")
+//    suspend fun resetIp(customInterface: String? = null): ConfigResult {
+//        val iface = customInterface ?: getNetworkStatus().interfaceName ?: return ConfigResult(false, "", "No interface")
+//        val commands = buildString {
+//            // 清除所有手动设置的 IP 和路由
+//            appendLine("ip rule del priority 1000 2>/dev/null")
+//            appendLine("ip rule del priority 1001 2>/dev/null")
+//            appendLine("ip addr flush dev $iface")
+//            appendLine("ip route flush dev $iface")
+//
+//            appendLine("ip link set $iface down")
+//            appendLine("sleep 1")
+//            appendLine("ip link set $iface up")
+//        }
+//        val result = ShizukuShell.exec(commands)
+//        return ConfigResult(result.success, "", "DHCP Restored / 已恢复自动获取")
+//    }
+suspend fun resetIp(customInterface: String? = null): ConfigResult {
+    val iface = customInterface ?: getNetworkStatus().interfaceName
+    ?: return ConfigResult(false, "", "No interface")
+    return try {
+        val result = com.ethconfig.app.shell.ShizukuNetworkManager(context)
+            .clearInterfaceAddresses(iface)
+        ConfigResult(true, "", "$result; reconnect Ethernet to request DHCP again")
+    } catch (e: Exception) {
+        Log.e(TAG, "resetIp failed", e)
+        ConfigResult(false, "", "Address clear failed: ${e.message ?: e.javaClass.simpleName}")
     }
+}
 
     suspend fun ping(host: String, timeoutMs: Int = 2000): PingResult = withContext(Dispatchers.IO) {
         try {

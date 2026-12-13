@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -19,9 +20,9 @@ android {
         compose = true
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.8"
-    }
+//    composeOptions {
+//        kotlinCompilerExtensionVersion = "1.5.8"
+//    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -34,21 +35,36 @@ android {
 }
 
 dependencies {
-    // 1. 将 Compose BOM 降回 2024.05.00 (这是 API 34 的稳定组合)
-    val composeBom = platform("androidx.compose:compose-bom:2024.05.00")
+//    // 1. 将 Compose BOM 降回 2024.05.00 (这是 API 34 的稳定组合)
+//    val composeBom = platform("androidx.compose:compose-bom:2024.05.00")
+//    implementation(composeBom)
+//    implementation("androidx.compose.ui:ui")
+//    implementation("androidx.compose.material3:material3")
+//    implementation("androidx.compose.ui:ui-tooling-preview")
+//
+//    implementation("androidx.activity:activity-compose:1.9.0")
+//    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.0")
+//    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.0")
+//
+//    // 3. 其他库也建议使用目前的稳定版
+//    implementation("dev.rikka.shizuku:api:13.1.5")
+//    implementation("dev.rikka.shizuku:provider:13.1.5")
+//    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+//    implementation("com.github.mwiede:jsch:2.27.9")
+//    implementation("com.google.code.gson:gson:2.11.0")
+    val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui-tooling-preview")
 
-    implementation("androidx.activity:activity-compose:1.9.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.0")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
 
-    // 3. 其他库也建议使用目前的稳定版
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.github.mwiede:jsch:2.27.9")
     implementation("com.google.code.gson:gson:2.11.0")
 }
