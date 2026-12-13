@@ -82,6 +82,8 @@ class NetworkManagementUserService : Binder() {
                     systemCheck(iface)
                 }
 
+                OP_CLEAR_LOGS -> clearLogs()
+
                 else -> replyError("UNKNOWN_OP", "onTransact", "Unknown operation: $op")
             }
 
@@ -347,7 +349,8 @@ class NetworkManagementUserService : Binder() {
             "dumpsys ethernet | grep -iE 'IP Configurations|Network Capabilities|Tracking interfaces|networkAgent|LinkProperties|up: (true|false)'",
             "dumpsys connectivity | grep -m 6 -iE 'Active default network|Ethernet CONNECTED'",
             "cmd ethernet",
-            "settings list global | grep -i ethernet | head -n 10"
+            "settings list global | grep -i ethernet | head -n 10",
+            "logcat -d -s NetCfg:E | grep -E 'RESULT=|STAGE=|built config|Operation=|MESSAGE=' | tail -n 30"
         )
 
         val output = StringBuilder()
@@ -361,6 +364,16 @@ class NetworkManagementUserService : Binder() {
         }
 
         return output.toString()
+    }
+
+    private fun clearLogs(): String {
+        val output = runShell("logcat -b all -c")
+
+        return buildString {
+            appendLine("RESULT=OK")
+            appendLine("STAGE=clearLogs")
+            appendLine("INFO=${if (output.isBlank()) "logcat cleared" else output}")
+        }
     }
 
     private fun runShell(command: String): String {
@@ -761,5 +774,6 @@ class NetworkManagementUserService : Binder() {
         const val OP_ETHERNET_SET_DHCP = 6
         const val OP_ETHERNET_ENABLE = 7
         const val OP_SYSTEM_CHECK = 8
+        const val OP_CLEAR_LOGS = 9
     }
 }

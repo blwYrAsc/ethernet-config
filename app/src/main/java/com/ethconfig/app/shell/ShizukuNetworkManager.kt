@@ -114,6 +114,9 @@ class ShizukuNetworkManager(context: Context) {
             data.writeString(iface)
         }
 
+    suspend fun clearLogs(): String =
+        transact(OP_CLEAR_LOGS) { }
+
     suspend fun inspectEthernetApi(): String =
         transact(OP_DIAGNOSTICS) { }
 
@@ -283,6 +286,9 @@ class ShizukuNetworkManager(context: Context) {
 
         private const val OP_SYSTEM_CHECK =
             NetworkManagementUserService.OP_SYSTEM_CHECK
+
+        private const val OP_CLEAR_LOGS =
+            NetworkManagementUserService.OP_CLEAR_LOGS
 
         fun parse(raw: String): ServiceReply {
             var kind = "UNKNOWN"

@@ -3,6 +3,7 @@ package com.ethconfig.app.ui
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ethconfig.app.data.ProfileStorage
@@ -148,6 +149,18 @@ class MainViewModel(
 
     fun clearSystemCheck() {
         _uiState.update { it.copy(systemCheckText = null) }
+    }
+
+    fun clearLogcat() {
+        viewModelScope.launch {
+            val message = try {
+                ShizukuNetworkManager(context).clearLogs()
+                "Logcat cleared"
+            } catch (t: Throwable) {
+                "Clear failed: ${t.message ?: t.javaClass.simpleName}"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
     }
 
     // --- Toolbox Logic ---

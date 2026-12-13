@@ -390,26 +390,30 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                 }
             }
 
-            TextButton(
-                onClick = { viewModel.runDiagnostics() },
-                enabled = !state.diagnosticsRunning
-            ) {
-                if (state.diagnosticsRunning) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                TextButton(
+                    onClick = { viewModel.runSystemCheck() },
+                    enabled = !state.systemCheckRunning
+                ) {
+                    if (state.systemCheckRunning) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text("🩺 System check", fontSize = 12.sp)
                 }
-                Text("🔬 API", fontSize = 12.sp)
-            }
-
-            TextButton(
-                onClick = { viewModel.runSystemCheck() },
-                enabled = !state.systemCheckRunning
-            ) {
-                if (state.systemCheckRunning) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { viewModel.clearLogcat() }) {
+                    Text("🧹 Clear logs", fontSize = 12.sp)
                 }
-                Text("🩺 System check", fontSize = 12.sp)
+                TextButton(
+                    onClick = { viewModel.runDiagnostics() },
+                    enabled = !state.diagnosticsRunning
+                ) {
+                    if (state.diagnosticsRunning) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text("🔬 API", fontSize = 12.sp)
+                }
             }
 
             state.diagnosticsText?.let { diagnostics ->
