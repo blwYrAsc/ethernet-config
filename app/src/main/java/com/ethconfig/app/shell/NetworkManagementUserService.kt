@@ -5,7 +5,9 @@ import android.os.IBinder
 import android.os.Parcel
 import android.util.Log
 import androidx.annotation.Keep
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Modifier
+import java.net.Inet4Address
 import java.net.InetAddress
 
 @Keep
@@ -28,12 +30,12 @@ class NetworkManagementUserService : Binder() {
 
         val out = reply ?: return false
 
-        try {
+        val result = try {
             val op = data.readInt()
 
             Log.e(TAG, "Operation=$op")
 
-            val result = when (op) {
+            when (op) {
                 OP_SET_IPV4 -> {
                     val iface = requireNotNull(data.readString())
                     val ip = requireNotNull(data.readString())
@@ -49,23 +51,47 @@ class NetworkManagementUserService : Binder() {
 
                 OP_DIAGNOSTICS -> inspectEthernetApi()
 
-                else -> error("Unknown operation: $op")
-            }
+                OP_ETHERNET_GET_CONFIG -> {
+                    val iface = requireNotNull(data.readString())
+                    ethernetGetConfig(iface)
+                }
 
-            out.writeNoException()
-            out.writeString(result)
+                OP_ETHERNET_SET_CONFIG -> {
+                    val iface = requireNotNull(data.readString())
+                    val ip = requireNotNull(data.readString())
+                    val prefix = data.readInt()
+                    val gateway = requireNotNull(data.readString())
+                    val dns1 = requireNotNull(data.readString())
+                    val dns2 = data.readString().orEmpty()
+
+                    ethernetSetStaticConfig(iface, ip, prefix, gateway, dns1, dns2)
+                }
+
+                OP_ETHERNET_SET_DHCP -> {
+                    val iface = requireNotNull(data.readString())
+                    ethernetSetDhcp(iface)
+                }
+
+                OP_ETHERNET_ENABLE -> {
+                    val iface = requireNotNull(data.readString())
+                    ethernetEnable(iface)
+                }
+
+                else -> replyError("UNKNOWN_OP", "onTransact", "Unknown operation: $op")
+            }
 
         } catch (t: Throwable) {
             Log.e(TAG, "Binder operation failed", t)
-
-            out.writeException(
-                if (t is RuntimeException) t
-                else RuntimeException(t)
-            )
+            replyError("BINDER", "onTransact", t)
         }
+
+        out.writeNoException()
+        out.writeString(result)
 
         return true
     }
+
+    // ---------------------------------------------------------------- INMS
 
     private fun setIpv4(
         iface: String,
@@ -147,7 +173,12 @@ class NetworkManagementUserService : Binder() {
 
         Log.e(TAG, "setIpv4: verified $actual")
 
-        return actual
+        return buildString {
+            appendLine("RESULT=OK")
+            appendLine("STAGE=INMS setInterfaceConfig")
+            appendLine("IP=$actual")
+            appendLine("INFO=Interface address applied through INetworkManagementService")
+        }
     }
 
     private fun clearAddresses(iface: String): String {
@@ -160,8 +191,303 @@ class NetworkManagementUserService : Binder() {
             .getMethod("clearInterfaceAddresses", String::class.java)
             .invoke(nms, iface)
 
-        return "Addresses cleared on $iface (DHCP is not restarted)"
+        return buildString {
+            appendLine("RESULT=OK")
+            appendLine("STAGE=INMS clearInterfaceAddresses")
+            appendLine("INFO=Addresses cleared on $iface (DHCP is not restarted)")
+        }
     }
+
+    // ----------------------------------------------------------- Ethernet
+
+    private fun ethernetGetConfig(iface: String): String {
+        validateInterface(iface)
+
+        val manager = ethernetManager()
+
+        val value = try {
+            ethernetApi()
+                .getMethod("getConfiguration", String::class.java)
+                .invoke(manager, iface)
+        } catch (t: Throwable) {
+            return failure("getConfiguration", t)
+        }
+
+        return buildString {
+            appendLine("RESULT=OK")
+            appendLine("STAGE=getConfiguration")
+            ipConfigurationFields(value).forEach { (key, value) ->
+                appendLine("$key=$value")
+            }
+        }
+    }
+
+    private fun ethernetSetStaticConfig(
+        iface: String,
+        ip: String,
+        prefix: Int,
+        gateway: String,
+        dns1: String,
+        dns2: String
+    ): String {
+        validateInterface(iface)
+
+        require(prefix in 1..32) {
+            "Prefix must be 1..32"
+        }
+
+        val address = InetAddress.getByName(ip)
+        require(address is Inet4Address) { "Invalid IPv4 address: $ip" }
+
+        val gatewayAddress = InetAddress.getByName(gateway)
+        require(gatewayAddress is Inet4Address) { "Invalid IPv4 gateway: $gateway" }
+
+        require(dns1.isNotBlank()) { "DNS server is required" }
+
+        val ipConfiguration = buildIpConfiguration(
+            static = true,
+            ip = ip,
+            prefix = prefix,
+            gateway = gatewayAddress,
+            dns1 = dns1,
+            dns2 = dns2
+        )
+
+        Log.e(TAG, "setConfiguration: iface=$iface ip=$ip/$prefix gw=$gateway")
+
+        val manager = ethernetManager()
+
+        try {
+            ethernetApi()
+                .getMethod(
+                    "setConfiguration",
+                    String::class.java,
+                    Class.forName("android.net.IpConfiguration")
+                )
+                .invoke(manager, iface, ipConfiguration)
+        } catch (t: Throwable) {
+            return failure("setConfiguration", t)
+        }
+
+        Log.e(TAG, "setConfiguration: accepted, reading back")
+
+        return readBack(iface, "setConfiguration")
+    }
+
+    private fun ethernetSetDhcp(iface: String): String {
+        validateInterface(iface)
+
+        val ipConfiguration = buildIpConfiguration(
+            static = false,
+            ip = "",
+            prefix = 0,
+            gateway = null,
+            dns1 = "",
+            dns2 = ""
+        )
+
+        val manager = ethernetManager()
+
+        try {
+            ethernetApi()
+                .getMethod(
+                    "setConfiguration",
+                    String::class.java,
+                    Class.forName("android.net.IpConfiguration")
+                )
+                .invoke(manager, iface, ipConfiguration)
+        } catch (t: Throwable) {
+            return failure("setConfiguration(DHCP)", t)
+        }
+
+        return readBack(iface, "setConfiguration(DHCP)")
+    }
+
+    private fun ethernetEnable(iface: String): String {
+        validateInterface(iface)
+
+        val manager = ethernetManager()
+
+        try {
+            ethernetApi()
+                .getMethod(
+                    "enableInterface",
+                    String::class.java,
+                    Class.forName("android.net.INetworkInterfaceOutcomeReceiver")
+                )
+                .invoke(manager, iface, null)
+        } catch (t: Throwable) {
+            return failure("enableInterface", t)
+        }
+
+        return buildString {
+            appendLine("RESULT=OK")
+            appendLine("STAGE=enableInterface")
+            appendLine("INFO=enableInterface invoked for $iface")
+        }
+    }
+
+    private fun readBack(iface: String, stage: String): String {
+        val manager = ethernetManager()
+
+        val value = try {
+            ethernetApi()
+                .getMethod("getConfiguration", String::class.java)
+                .invoke(manager, iface)
+        } catch (t: Throwable) {
+            return failure("$stage read-back", t)
+        }
+
+        return buildString {
+            appendLine("RESULT=OK")
+            appendLine("STAGE=$stage")
+            ipConfigurationFields(value).forEach { (key, value) ->
+                appendLine("$key=$value")
+            }
+        }
+    }
+
+    private fun buildIpConfiguration(
+        static: Boolean,
+        ip: String,
+        prefix: Int,
+        gateway: InetAddress?,
+        dns1: String,
+        dns2: String
+    ): Any {
+
+        val ipConfigurationClass = Class.forName("android.net.IpConfiguration")
+        val staticIpConfigurationClass =
+            Class.forName("android.net.StaticIpConfiguration")
+        val ipAssignmentClass =
+            Class.forName("android.net.IpConfiguration\$IpAssignment")
+        val proxySettingsClass =
+            Class.forName("android.net.IpConfiguration\$ProxySettings")
+
+        val ipAssignment = enumValue(ipAssignmentClass, if (static) "STATIC" else "DHCP")
+        val proxySettings = enumValue(proxySettingsClass, "NONE")
+
+        val staticIpConfiguration: Any? = if (static) {
+            val config = staticIpConfigurationClass
+                .getConstructor()
+                .newInstance()
+
+            val linkAddress = Class.forName("android.net.LinkAddress")
+                .getConstructor(
+                    InetAddress::class.java,
+                    Int::class.javaPrimitiveType
+                )
+                .newInstance(InetAddress.getByName(ip), prefix)
+
+            staticIpConfigurationClass
+                .getField("ipAddress")
+                .set(config, linkAddress)
+
+            staticIpConfigurationClass
+                .getField("gateway")
+                .set(config, gateway)
+
+            val dnsServers = ArrayList<InetAddress>(2)
+            dnsServers.add(InetAddress.getByName(dns1))
+            if (dns2.isNotBlank()) {
+                dnsServers.add(InetAddress.getByName(dns2))
+            }
+
+            staticIpConfigurationClass
+                .getField("dnsServers")
+                .set(config, dnsServers)
+
+            config
+        } else {
+            null
+        }
+
+        return ipConfigurationClass
+            .getConstructor(
+                ipAssignmentClass,
+                proxySettingsClass,
+                staticIpConfigurationClass,
+                Class.forName("android.net.ProxyInfo")
+            )
+            .newInstance(
+                ipAssignment,
+                proxySettings,
+                staticIpConfiguration,
+                null
+            )
+    }
+
+    private fun ipConfigurationFields(value: Any?): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+
+        result["TOSTRING"] = value?.toString() ?: "null"
+
+        if (value == null) {
+            result["ASSIGNMENT"] = "UNKNOWN"
+            return result
+        }
+
+        val ipConfigurationClass = Class.forName("android.net.IpConfiguration")
+
+        result["ASSIGNMENT"] =
+            ipConfigurationClass.getField("ipAssignment").get(value)?.toString() ?: "null"
+
+        val staticConfig =
+            ipConfigurationClass.getField("staticIpConfiguration").get(value)
+
+        if (staticConfig == null) {
+            result["IP"] = ""
+            result["GATEWAY"] = ""
+            result["DNS"] = ""
+            return result
+        }
+
+        val staticClass = Class.forName("android.net.StaticIpConfiguration")
+
+        result["IP"] =
+            staticClass.getField("ipAddress").get(staticConfig)?.toString() ?: ""
+
+        result["GATEWAY"] =
+            staticClass.getField("gateway").get(staticConfig)?.toString() ?: ""
+
+        val dnsServers = staticClass.getField("dnsServers").get(staticConfig) as? List<*>
+
+        result["DNS"] = dnsServers
+            ?.mapNotNull { it?.toString() }
+            ?.joinToString(",")
+            ?: ""
+
+        return result
+    }
+
+    private fun enumValue(enumClass: Class<*>, name: String): Any {
+        val constants = enumClass.enumConstants
+            ?: error("${enumClass.name} is not an enum")
+
+        return constants.first {
+            (it as Enum<*>).name == name
+        }
+    }
+
+    private fun ethernetManager(): Any {
+        val manager = Class.forName("android.os.ServiceManager")
+
+        val binder = manager
+            .getMethod("getService", String::class.java)
+            .invoke(null, "ethernet") as? IBinder
+            ?: error("ethernet service not found")
+
+        val stub = Class.forName("android.net.IEthernetManager\$Stub")
+
+        return stub
+            .getMethod("asInterface", IBinder::class.java)
+            .invoke(null, binder)
+            ?: error("IEthernetManager unavailable")
+    }
+
+    private fun ethernetApi(): Class<*> = Class.forName("android.net.IEthernetManager")
+
+    // --------------------------------------------------------- diagnostics
 
     private fun inspectEthernetApi(): String {
         val sb = StringBuilder()
@@ -171,26 +497,26 @@ class NetworkManagementUserService : Binder() {
             sb.appendLine(message)
         }
 
-        line("=== Ethernet API diagnostics start ===")
+        line("RESULT=OK")
+        line("STAGE=diagnostics")
 
         try {
-            val serviceManager = Class.forName("android.os.ServiceManager")
+            val manager = ethernetManager()
 
-            val binder = serviceManager
-                .getMethod("getService", String::class.java)
-                .invoke(null, "ethernet") as? IBinder
-
-            line("ServiceManager.getService(\"ethernet\") = ${binder != null}")
-
-            if (binder != null) {
-                val stub = Class.forName("android.net.IEthernetManager\$Stub")
-
-                val service = stub
-                    .getMethod("asInterface", IBinder::class.java)
-                    .invoke(null, binder)
-
-                line("IEthernetManager.asInterface = ${service?.javaClass?.name}")
-            }
+            line("ethernetManager=${manager.javaClass.name}")
+            line(
+                "getConfiguration=" +
+                        ethernetApi().getMethod("getConfiguration", String::class.java)
+                            .toGenericString()
+            )
+            line(
+                "setConfiguration=" +
+                        ethernetApi().getMethod(
+                            "setConfiguration",
+                            String::class.java,
+                            Class.forName("android.net.IpConfiguration")
+                        ).toGenericString()
+            )
         } catch (t: Throwable) {
             line("ethernet service lookup failed: ${t.javaClass.name}: ${t.message}")
         }
@@ -254,6 +580,55 @@ class NetworkManagementUserService : Binder() {
         return sb.toString()
     }
 
+    // -------------------------------------------------------------- errors
+
+    private fun failure(stage: String, throwable: Throwable): String {
+        val cause = if (throwable is InvocationTargetException &&
+            throwable.targetException != null
+        ) {
+            throwable.targetException
+        } else {
+            throwable
+        }
+
+        Log.e(TAG, "stage=$stage failed", cause)
+
+        val kind = when (cause) {
+            is SecurityException -> "SECURITY"
+            is IllegalArgumentException -> "INVALID"
+            is UnsupportedOperationException -> "UNSUPPORTED"
+            else -> "ERROR"
+        }
+
+        return replyError(kind, stage, cause)
+    }
+
+    private fun replyError(kind: String, stage: String, throwable: Throwable): String {
+        val cause = if (throwable is InvocationTargetException &&
+            throwable.targetException != null
+        ) {
+            throwable.targetException
+        } else {
+            throwable
+        }
+
+        return buildString {
+            appendLine("RESULT=$kind")
+            appendLine("STAGE=$stage")
+            appendLine("CLASS=${cause.javaClass.name}")
+            appendLine("MESSAGE=${(cause.message ?: "").replace("\n", " ")}")
+        }
+    }
+
+    private fun replyError(kind: String, stage: String, message: String): String = buildString {
+        appendLine("RESULT=$kind")
+        appendLine("STAGE=$stage")
+        appendLine("CLASS=")
+        appendLine("MESSAGE=$message")
+    }
+
+    // ------------------------------------------------------------- common
+
     private fun validateInterface(iface: String) {
         require(
             iface.matches(Regex("[A-Za-z0-9_.-]{1,32}"))
@@ -300,5 +675,9 @@ class NetworkManagementUserService : Binder() {
         const val OP_SET_IPV4 = 1
         const val OP_CLEAR = 2
         const val OP_DIAGNOSTICS = 3
+        const val OP_ETHERNET_GET_CONFIG = 4
+        const val OP_ETHERNET_SET_CONFIG = 5
+        const val OP_ETHERNET_SET_DHCP = 6
+        const val OP_ETHERNET_ENABLE = 7
     }
 }

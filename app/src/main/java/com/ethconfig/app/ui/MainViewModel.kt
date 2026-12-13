@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.ethconfig.app.data.ProfileStorage
 import com.ethconfig.app.net.EthernetHelper
 import com.ethconfig.app.net.SshHelper
+import com.ethconfig.app.shell.ShizukuNetworkManager
 import com.ethconfig.app.shell.ShizukuShell
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -85,14 +86,14 @@ class MainViewModel(
                     it.copy(
                         configuring = false,
                         configResult = result,
-                        lastAction = if (result.success) "IP已配置: $ip" else "配置失败"
+                        lastAction = if (result.success) "Network configured: $ip" else "Configuration incomplete"
                     )
                 }
                 if (result.success) {
                     profileStorage.saveLastConfig(ProfileStorage.IpProfile("last", ip, prefixLength, gateway, dns))
-                    delay(1500)
-                    refreshStatus()
                 }
+                delay(1500)
+                refreshStatus()
             }
         }
     }
@@ -106,6 +107,22 @@ class MainViewModel(
             delay(1500)
             refreshStatus()
         }
+    }
+
+    fun runDiagnostics() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(diagnosticsRunning = true, diagnosticsText = null) }
+            val text = try {
+                ShizukuNetworkManager(context).inspectEthernetApi()
+            } catch (t: Throwable) {
+                "DIAGNOSTICS FAILED: ${t.javaClass.name}: ${t.message}"
+            }
+            _uiState.update { it.copy(diagnosticsRunning = false, diagnosticsText = text) }
+        }
+    }
+
+    fun clearDiagnostics() {
+        _uiState.update { it.copy(diagnosticsText = null) }
     }
 
     // --- Toolbox Logic ---
@@ -345,7 +362,9 @@ class MainViewModel(
         val scanningIp: Boolean = false,
         val scanProgress: Float = 0f,
         val discoveredHosts: List<DiscoveredHost> = emptyList(),
-        val scanMode: EthernetHelper.ScanMode = EthernetHelper.ScanMode.QUICK
+        val scanMode: EthernetHelper.ScanMode = EthernetHelper.ScanMode.QUICK,
+        val diagnosticsText: String? = null,
+        val diagnosticsRunning: Boolean = false
     ) {
         val scanProgressPercent: Int get() = (scanProgress * 100).toInt()
     }

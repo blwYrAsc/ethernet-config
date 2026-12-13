@@ -1,13 +1,14 @@
 package com.ethconfig.app.ui.screens
 
 import android.net.http.SslError
-import android.util.Log
 import android.webkit.SslErrorHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -23,7 +24,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -32,9 +32,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ethconfig.app.net.EthernetHelper
 import com.ethconfig.app.net.SshHelper
-import com.ethconfig.app.shell.ShizukuNetworkManager
 import com.ethconfig.app.ui.MainViewModel
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -186,6 +184,10 @@ private fun StatusCard(state: MainViewModel.UiState, viewModel: MainViewModel) {
                 StatusRow("Local IP", status.ipAddress ?: "—")
                 StatusRow("Gateway", status.gateway ?: "—")
                 StatusRow("DNS", status.dns.firstOrNull() ?: "—")
+                StatusRow(
+                    "Android network",
+                    if (status.networkRegistered) "registered" else "not registered"
+                )
             }
         }
     }
@@ -294,9 +296,6 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
     var gateway by remember { mutableStateOf("") }
     var dns by remember { mutableStateOf("") }
 
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
     LaunchedEffect(state.selectedProfile) {
         state.selectedProfile?.let {
             ip = it.ip
@@ -357,16 +356,12 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
                     onClick = {
-                        // ВРЕМЕННО: диагностика Ethernet API вместо применения IP.
-                        // IP/gateway/DNS не изменяются.
-                        scope.launch {
-                            try {
-                                val result = ShizukuNetworkManager(context).inspectEthernetApi()
-                                Log.e("NetCfg", "DIAGNOSTICS RESULT:\n$result")
-                            } catch (t: Throwable) {
-                                Log.e("NetCfg", "DIAGNOSTICS FAILED", t)
-                            }
-                        }
+                        viewModel.setStaticIp(
+                            ip = ip.trim(),
+                            prefixLength = prefix.trim().toIntOrNull() ?: 24,
+                            gateway = gateway.trim(),
+                            dns = dns.trim()
+                        )
                     },
                     enabled = !state.configuring,
                     modifier = Modifier.weight(1f),
@@ -381,6 +376,7 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                 }
                 OutlinedButton(
                     onClick = { viewModel.resetIp() },
+                    enabled = !state.configuring,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(12.dp)
@@ -388,18 +384,96 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                     Text("Restore DHCP", fontWeight = FontWeight.Bold)
                 }
             }
-            state.configResult?.let {
+
+            TextButton(
+                onClick = { viewModel.runDiagnostics() },
+                enabled = !state.diagnosticsRunning
+            ) {
+                if (state.diagnosticsRunning) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("🔬 Ethernet API diagnostics", fontSize = 12.sp)
+            }
+
+            state.diagnosticsText?.let { diagnostics ->
                 Surface(
-                    modifier = Modifier.padding(top = 12.dp),
-                    color = if (it.success) Color(0xFFE8F5E9) else Color(0xFFFFEBEE),
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color(0xFF263238),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text(
-                        text = it.message,
-                        color = if (it.success) Color(0xFF2E7D32) else Color(0xFFC62828),
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(8.dp)
-                    )
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "IEthernetManager reflection dump",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { viewModel.clearDiagnostics() }) {
+                                Text("Hide", fontSize = 11.sp, color = Color(0xFF80CBC4))
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                text = diagnostics,
+                                color = Color(0xFFB0BEC5),
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+            }
+
+            state.configResult?.let { result ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    color = if (result.success) Color(0xFFE8F5E9) else Color(0xFFFFEBEE),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = result.message,
+                            color = if (result.success) Color(0xFF2E7D32) else Color(0xFFC62828),
+                            fontSize = 13.sp
+                        )
+                        if (result.stages.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            result.stages.forEach { stage ->
+                                Row(
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(text = if (stage.ok) "✅" else "❌", fontSize = 12.sp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Column {
+                                        Text(
+                                            text = stage.name,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (stage.ok) Color(0xFF2E7D32) else Color(0xFFC62828)
+                                        )
+                                        if (stage.detail.isNotBlank()) {
+                                            Text(
+                                                text = stage.detail,
+                                                fontSize = 10.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = Color.DarkGray
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

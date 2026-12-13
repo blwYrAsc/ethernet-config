@@ -5,8 +5,9 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.util.Log
-import com.ethconfig.app.shell.ShizukuShell
+import com.ethconfig.app.shell.ShizukuNetworkManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -14,7 +15,12 @@ import java.net.NetworkInterface
 import java.net.Socket
 
 /**
- * Manages network configuration. Supports adding secondary IPs to avoid system DHCP reset.
+ * Manages network configuration.
+ *
+ * Static IPv4 is applied through IEthernetManager on the shell (UID 2000) side,
+ * so that ConnectivityService registers eth0 as a real Android network instead of
+ * only writing an address onto the interface. INetworkManagementService remains as
+ * a degraded fallback that changes the interface without network registration.
  */
 class EthernetHelper(private val context: Context) {
 
@@ -51,17 +57,47 @@ class EthernetHelper(private val context: Context) {
         } catch (e: Exception) { emptyList() }
     }
 
+    /**
+     * True when ConnectivityService holds an Ethernet network for this interface.
+     * This is the only trustworthy local proof that Android registered the network
+     * (NetworkAgent + LinkProperties), as opposed to a bare address on the interface.
+     */
+    fun isEthernetNetworkRegistered(interfaceName: String? = null): Boolean {
+        return try {
+            connectivityManager.allNetworks.any { network ->
+                val capabilities = connectivityManager.getNetworkCapabilities(network)
+                    ?: return@any false
+                if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                    return@any false
+                }
+                val linkProperties = connectivityManager.getLinkProperties(network)
+                interfaceName == null || linkProperties?.interfaceName == interfaceName
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "isEthernetNetworkRegistered failed", e)
+            false
+        }
+    }
+
+    private suspend fun awaitEthernetRegistration(
+        interfaceName: String,
+        attempts: Int = 5,
+        intervalMs: Long = 800L
+    ): Boolean {
+        repeat(attempts) { index ->
+            if (isEthernetNetworkRegistered(interfaceName)) return true
+            if (index < attempts - 1) delay(intervalMs)
+        }
+        return isEthernetNetworkRegistered(interfaceName)
+    }
+
     fun getNetworkStatus(): NetworkStatus {
-        // 获取系统默认的活跃网络属性
         val activeNetwork = connectivityManager.activeNetwork
         val activeLinkProps = connectivityManager.getLinkProperties(activeNetwork)
 
-        // 尝试寻找以太网接口（即便它不是系统当前的默认网络）
         val allInterfaces = getAllInterfaces()
         val ethIface = allInterfaces.find { it.type == InterfaceType.ETHERNET }
 
-        // 重新定义 isConnected:
-        // 只要以太网接口处于 UP 状态且有 IP 地址，我们就认为“以太网已连接”
         val isConnected = ethIface?.isUp == true
 
         return NetworkStatus(
@@ -71,84 +107,212 @@ class EthernetHelper(private val context: Context) {
             gateway = activeLinkProps?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }?.gateway?.hostAddress,
             dns = activeLinkProps?.dnsServers?.mapNotNull { if (it is java.net.Inet4Address) it.hostAddress else null } ?: emptyList(),
             linkProperties = activeLinkProps,
-            allInterfaces = allInterfaces
+            allInterfaces = allInterfaces,
+            networkRegistered = ethIface?.name?.let { isEthernetNetworkRegistered(it) } ?: false
         )
     }
 
     /**
-     * Set Static IP using specified direct IP commands.
+     * Applies static IPv4 the system way: IEthernetManager.setConfiguration(STATIC).
+     * Falls back to INetworkManagementService.setInterfaceConfig when the service
+     * rejects the caller, and reports that degradation explicitly.
      */
-//    suspend fun setStaticIp(ip: String, prefixLength: Int = 24, gateway: String, dns: String = gateway, customInterface: String? = null): ConfigResult {
-//        val iface = customInterface ?: getNetworkStatus().interfaceName ?: return ConfigResult(false, "", "No interface")
-//        if (getInterfaceType(iface) == InterfaceType.WIFI) return ConfigResult(false, "WIFI_REDIRECT", "Please use System Settings for Wi-Fi")
-//
-//        val commands = buildString {
-//            val subnet = ip.substringBeforeLast(".") + ".0"
-//            // 1. 先尝试删除这个 IP (防止重复设置报错)
-//            appendLine("ip rule del priority 1000 2>/dev/null")
-//            appendLine("ip rule del priority 1001 2>/dev/null")
-//            appendLine("ip addr del $ip/$prefixLength dev $iface 2>/dev/null")
-//            appendLine("ip route flush table 100 2>/dev/null")
-//
-//            // 2. 将静态 IP 附加到接口上
-//            appendLine("ip addr add $ip/$prefixLength dev $iface")
-//            appendLine("ip rule add to all lookup 100 priority 1000")
-//            appendLine("ip rule add from $ip lookup 100 priority 1001")
-//
-//            appendLine("ip route add $subnet/$prefixLength dev $iface table 100")
-//            appendLine("ip route add default via $gateway dev $iface table 100")
-//
-//            appendLine("ip route flush cache")
-//        }
-//
-//        val result = ShizukuShell.exec(commands)
-//        return if (result.success) ConfigResult(true, "", "Static IP Applied / 静态IP设置成功: $ip")
-//        else ConfigResult(false, "", "Failed / 设置失败: ${result.stderr}")
-//    }
-    suspend fun setStaticIp(ip: String, prefixLength: Int = 24, gateway: String, dns: String = gateway, customInterface: String? = null): ConfigResult {
+    suspend fun setStaticIp(
+        ip: String,
+        prefixLength: Int = 24,
+        gateway: String,
+        dns: String = gateway,
+        customInterface: String? = null
+    ): ConfigResult {
         val iface = customInterface ?: getNetworkStatus().interfaceName
-        ?: return ConfigResult(false, "", "No interface")
+            ?: return ConfigResult(false, "", "No interface")
         if (getInterfaceType(iface) == InterfaceType.WIFI) {
             return ConfigResult(false, "WIFI_REDIRECT", "Please use System Settings for Wi-Fi")
         }
-        return try {
-            val applied = com.ethconfig.app.shell.ShizukuNetworkManager(context)
-                .setStaticIpv4(iface, ip, prefixLength)
-            ConfigResult(true, "", "Interface address applied: $applied; gateway/DNS and Android LinkProperties not changed")
+
+        val manager = ShizukuNetworkManager(context)
+        val stages = mutableListOf<Stage>()
+
+        val reply = try {
+            manager.ethernetSetStaticConfig(iface, ip, prefixLength, gateway, dns, "")
         } catch (e: Exception) {
-            Log.e(TAG, "setStaticIp failed", e)
-            ConfigResult(false, "", "Static IP failed: ${e.message ?: e.javaClass.simpleName}")
+            Log.e(TAG, "setStaticIp: shell call failed", e)
+            return ConfigResult(
+                false, "SHIZUKU",
+                "Shizuku call failed: ${e.message ?: e.javaClass.simpleName}",
+                stages
+            )
         }
+
+        if (reply.ok) {
+            val appliedIp = reply.ip.ifBlank { "$ip/$prefixLength" }
+            stages += Stage("IPv4 applied", true, appliedIp)
+            stages += Stage(
+                "Gateway",
+                reply.gateway.isNotBlank(),
+                reply.gateway.ifBlank { "not reported by service" }
+            )
+            stages += Stage(
+                "DNS",
+                reply.dns.isNotBlank(),
+                reply.dns.ifBlank { "not reported by service" }
+            )
+
+            var registered = awaitEthernetRegistration(iface)
+
+            if (!registered) {
+                Log.e(TAG, "network not registered yet, trying enableInterface")
+                try {
+                    manager.ethernetEnable(iface)
+                } catch (e: Exception) {
+                    Log.e(TAG, "enableInterface failed", e)
+                }
+                registered = awaitEthernetRegistration(iface, attempts = 6)
+            }
+
+            stages += Stage(
+                "Android network registered",
+                registered,
+                if (registered) "ConnectivityService has Ethernet network on $iface"
+                else "no Ethernet NetworkAgent found"
+            )
+
+            val message = if (registered) {
+                "Ethernet network configured: $appliedIp, gw ${reply.gateway.ifBlank { gateway }}, DNS ${reply.dns.ifBlank { dns }}"
+            } else {
+                "Interface configured with $appliedIp, but Android did not register the network (no NetworkAgent on $iface)"
+            }
+
+            return ConfigResult(
+                success = registered,
+                code = if (registered) "" else "NOT_REGISTERED",
+                message = message,
+                stages = stages
+            )
+        }
+
+        if (reply.securityDenied) {
+            stages += Stage(
+                "IEthernetManager.setConfiguration",
+                false,
+                reply.describeFailure()
+            )
+
+            val fallback = try {
+                manager.setStaticIpv4(iface, ip, prefixLength)
+            } catch (e: Exception) {
+                Log.e(TAG, "fallback INMS failed", e)
+                null
+            }
+
+            if (fallback != null && fallback.ok) {
+                stages += Stage("IPv4 applied (INMS fallback)", true, fallback.ip)
+                stages += Stage(
+                    "Android network registered",
+                    false,
+                    "requires IEthernetManager access"
+                )
+                return ConfigResult(
+                    false, "SECURITY_FALLBACK",
+                    "IP applied to $iface through INetworkManagementService, but Android did not register the network: ${reply.describeFailure()}",
+                    stages
+                )
+            }
+
+            stages += Stage(
+                "IPv4 applied (INMS fallback)",
+                false,
+                fallback?.describeFailure() ?: "call failed"
+            )
+
+            return ConfigResult(
+                false, "SECURITY",
+                "EthernetManager denied the request: ${reply.describeFailure()}",
+                stages
+            )
+        }
+
+        stages += Stage("IEthernetManager.setConfiguration", false, reply.describeFailure())
+
+        return ConfigResult(
+            false, reply.kind,
+            "Ethernet configuration failed: ${reply.describeFailure()}",
+            stages
+        )
     }
 
-//    suspend fun resetIp(customInterface: String? = null): ConfigResult {
-//        val iface = customInterface ?: getNetworkStatus().interfaceName ?: return ConfigResult(false, "", "No interface")
-//        val commands = buildString {
-//            // 清除所有手动设置的 IP 和路由
-//            appendLine("ip rule del priority 1000 2>/dev/null")
-//            appendLine("ip rule del priority 1001 2>/dev/null")
-//            appendLine("ip addr flush dev $iface")
-//            appendLine("ip route flush dev $iface")
-//
-//            appendLine("ip link set $iface down")
-//            appendLine("sleep 1")
-//            appendLine("ip link set $iface up")
-//        }
-//        val result = ShizukuShell.exec(commands)
-//        return ConfigResult(result.success, "", "DHCP Restored / 已恢复自动获取")
-//    }
-suspend fun resetIp(customInterface: String? = null): ConfigResult {
-    val iface = customInterface ?: getNetworkStatus().interfaceName
-    ?: return ConfigResult(false, "", "No interface")
-    return try {
-        val result = com.ethconfig.app.shell.ShizukuNetworkManager(context)
-            .clearInterfaceAddresses(iface)
-        ConfigResult(true, "", "$result; reconnect Ethernet to request DHCP again")
-    } catch (e: Exception) {
-        Log.e(TAG, "resetIp failed", e)
-        ConfigResult(false, "", "Address clear failed: ${e.message ?: e.javaClass.simpleName}")
+    /**
+     * Restores DHCP through IEthernetManager.setConfiguration(DHCP) so the system
+     * owns the interface again. Falls back to clearing addresses only when denied.
+     */
+    suspend fun resetIp(customInterface: String? = null): ConfigResult {
+        val iface = customInterface ?: getNetworkStatus().interfaceName
+            ?: return ConfigResult(false, "", "No interface")
+
+        val manager = ShizukuNetworkManager(context)
+        val stages = mutableListOf<Stage>()
+
+        val reply = try {
+            manager.ethernetSetDhcp(iface)
+        } catch (e: Exception) {
+            Log.e(TAG, "resetIp: shell call failed", e)
+            return ConfigResult(
+                false, "SHIZUKU",
+                "Shizuku call failed: ${e.message ?: e.javaClass.simpleName}",
+                stages
+            )
+        }
+
+        if (reply.ok) {
+            stages += Stage(
+                "DHCP requested",
+                true,
+                reply.assignment.ifBlank { "DHCP" }
+            )
+            stages += Stage(
+                "IPv4 lease",
+                false,
+                "waiting for DHCP: reconnect the cable or wait a few seconds"
+            )
+            return ConfigResult(
+                true, "",
+                "DHCP requested on $iface through EthernetManager; the system will lease an address",
+                stages
+            )
+        }
+
+        if (reply.securityDenied) {
+            stages += Stage("IEthernetManager.setConfiguration(DHCP)", false, reply.describeFailure())
+
+            val fallback = try {
+                manager.clearInterfaceAddresses(iface)
+            } catch (e: Exception) {
+                null
+            }
+
+            if (fallback != null && fallback.ok) {
+                stages += Stage("Addresses cleared (INMS fallback)", true, iface)
+                return ConfigResult(
+                    false, "SECURITY_FALLBACK",
+                    "DHCP was not requested (EthernetManager denied), addresses cleared instead; reconnect the cable to trigger DHCP",
+                    stages
+                )
+            }
+
+            return ConfigResult(
+                false, "SECURITY",
+                "Restore DHCP denied: ${reply.describeFailure()}",
+                stages
+            )
+        }
+
+        stages += Stage("DHCP requested", false, reply.describeFailure())
+        return ConfigResult(
+            false, reply.kind,
+            "Restore DHCP failed: ${reply.describeFailure()}",
+            stages
+        )
     }
-}
 
     suspend fun ping(host: String, timeoutMs: Int = 2000): PingResult = withContext(Dispatchers.IO) {
         try {
@@ -173,9 +337,27 @@ suspend fun resetIp(customInterface: String? = null): ConfigResult {
         }
     }
 
-    data class NetworkStatus(val connected: Boolean, val interfaceName: String?, val ipAddress: String?, val gateway: String?, val dns: List<String>, val linkProperties: LinkProperties?, val allInterfaces: List<InterfaceInfo> = emptyList())
+    data class NetworkStatus(
+        val connected: Boolean,
+        val interfaceName: String?,
+        val ipAddress: String?,
+        val gateway: String?,
+        val dns: List<String>,
+        val linkProperties: LinkProperties?,
+        val allInterfaces: List<InterfaceInfo> = emptyList(),
+        val networkRegistered: Boolean = false
+    )
     data class InterfaceInfo(val name: String, val displayName: String, val isUp: Boolean, val addresses: List<String>, val type: InterfaceType)
-    data class ConfigResult(val success: Boolean, val code: String = "", val message: String = "")
+
+    data class Stage(val name: String, val ok: Boolean, val detail: String = "")
+
+    data class ConfigResult(
+        val success: Boolean,
+        val code: String = "",
+        val message: String = "",
+        val stages: List<Stage> = emptyList()
+    )
+
     data class PingResult(val reachable: Boolean, val timeMs: Long, val message: String? = null)
 
     data class ServiceInfo(val port: Int, val type: String)
