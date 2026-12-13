@@ -406,7 +406,34 @@ class NetworkManagementUserService : Binder() {
                 .sorted()
                 .joinToString(",")
 
-            "class=${manager.javaClass.name}\ninterfaces=$interfaces\nmethods=$methods"
+            val binder = manager as? IBinder
+
+            val descriptor = try {
+                binder?.interfaceDescriptor
+            } catch (t: Throwable) {
+                "error: ${t.javaClass.simpleName}: ${t.message}"
+            }
+
+            val api = if (descriptor.isNullOrBlank()) {
+                "apiClass=unknown"
+            } else {
+                try {
+                    val apiClass = Class.forName(descriptor)
+                    "apiClass=${apiClass.name}\napiMethods=" + apiClass.declaredMethods
+                        .map { it.name }
+                        .distinct()
+                        .sorted()
+                        .joinToString(",")
+                } catch (t: Throwable) {
+                    "apiClass=absent ($descriptor): ${t.javaClass.simpleName}"
+                }
+            }
+
+            "class=${manager.javaClass.name}\n" +
+                "interfaces=$interfaces\n" +
+                "descriptor=$descriptor\n" +
+                "methods=$methods\n" +
+                api
         } catch (t: Throwable) {
             "failed: ${t.javaClass.simpleName}: ${t.message}"
         }
