@@ -109,6 +109,11 @@ class ShizukuNetworkManager(context: Context) {
         }
     )
 
+    suspend fun systemCheck(iface: String): String =
+        transact(OP_SYSTEM_CHECK) { data ->
+            data.writeString(iface)
+        }
+
     suspend fun inspectEthernetApi(): String =
         transact(OP_DIAGNOSTICS) { }
 
@@ -275,6 +280,9 @@ class ShizukuNetworkManager(context: Context) {
 
         private const val OP_ETHERNET_ENABLE =
             NetworkManagementUserService.OP_ETHERNET_ENABLE
+
+        private const val OP_SYSTEM_CHECK =
+            NetworkManagementUserService.OP_SYSTEM_CHECK
 
         fun parse(raw: String): ServiceReply {
             var kind = "UNKNOWN"

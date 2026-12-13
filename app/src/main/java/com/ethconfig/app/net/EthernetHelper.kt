@@ -79,6 +79,29 @@ class EthernetHelper(private val context: Context) {
         }
     }
 
+    /** LinkProperties of the Ethernet network ConnectivityService holds for this interface. */
+    fun getEthernetLinkProperties(interfaceName: String? = null): LinkProperties? {
+        return try {
+            connectivityManager.allNetworks.firstNotNullOfOrNull { network ->
+                val capabilities = connectivityManager.getNetworkCapabilities(network)
+                    ?: return@firstNotNullOfOrNull null
+                if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                    return@firstNotNullOfOrNull null
+                }
+                val linkProperties = connectivityManager.getLinkProperties(network)
+                    ?: return@firstNotNullOfOrNull null
+                if (interfaceName == null || linkProperties.interfaceName == interfaceName) {
+                    linkProperties
+                } else {
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "getEthernetLinkProperties failed", e)
+            null
+        }
+    }
+
     private suspend fun awaitEthernetRegistration(
         interfaceName: String,
         attempts: Int = 5,
@@ -207,16 +230,48 @@ class EthernetHelper(private val context: Context) {
 
             if (fallback != null && fallback.ok) {
                 stages += Stage("IPv4 applied (INMS fallback)", true, fallback.ip)
+
+                // The address alone does not prove the system-side result: read what
+                // ConnectivityService actually holds for this interface.
+                val registered = isEthernetNetworkRegistered(iface)
+                val linkProperties = getEthernetLinkProperties(iface)
+                val hasGateway = linkProperties?.routes?.any {
+                    it.isDefaultRoute && it.gateway is java.net.Inet4Address
+                } == true
+                val hasDns = !linkProperties?.dnsServers.isNullOrEmpty()
+
                 stages += Stage(
                     "Android network registered",
-                    false,
-                    "requires IEthernetManager access"
+                    registered,
+                    if (registered) "ConnectivityService tracks $iface"
+                    else "no Ethernet NetworkAgent for $iface"
                 )
-                return ConfigResult(
-                    false, "SECURITY_FALLBACK",
-                    "IP applied to $iface through INetworkManagementService, but Android did not register the network: ${reply.describeFailure()}",
-                    stages
+                stages += Stage(
+                    "Gateway route",
+                    hasGateway,
+                    if (hasGateway) linkProperties?.routes
+                        ?.firstOrNull { it.isDefaultRoute }?.toString().orEmpty()
+                    else "not installed: setConfiguration needs NETWORK_STACK"
                 )
+                stages += Stage(
+                    "DNS in LinkProperties",
+                    hasDns,
+                    if (hasDns) linkProperties?.dnsServers?.joinToString(",").orEmpty()
+                    else "empty: setConfiguration needs NETWORK_STACK"
+                )
+
+                val message = buildString {
+                    append("IP applied to $iface through INetworkManagementService. ")
+                    if (registered) {
+                        append("Android tracks the network")
+                    } else {
+                        append("Android does not register the network")
+                    }
+                    append(", but gateway and DNS were rejected: ")
+                    append(reply.describeFailure())
+                }
+
+                return ConfigResult(false, "SECURITY_FALLBACK", message, stages)
             }
 
             stages += Stage(

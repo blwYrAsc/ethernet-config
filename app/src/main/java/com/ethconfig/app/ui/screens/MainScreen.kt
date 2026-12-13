@@ -393,42 +393,34 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                Text("🔬 Ethernet API diagnostics", fontSize = 12.sp)
+                Text("🔬 API", fontSize = 12.sp)
+            }
+
+            TextButton(
+                onClick = { viewModel.runSystemCheck() },
+                enabled = !state.systemCheckRunning
+            ) {
+                if (state.systemCheckRunning) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("🩺 System check", fontSize = 12.sp)
             }
 
             state.diagnosticsText?.let { diagnostics ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color(0xFF263238),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "IEthernetManager reflection dump",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = { viewModel.clearDiagnostics() }) {
-                                Text("Hide", fontSize = 11.sp, color = Color(0xFF80CBC4))
-                            }
-                        }
-                        Column(
-                            modifier = Modifier
-                                .heightIn(max = 220.dp)
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            Text(
-                                text = diagnostics,
-                                color = Color(0xFFB0BEC5),
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-                }
+                DumpPane(
+                    title = "IEthernetManager reflection dump",
+                    text = diagnostics,
+                    onHide = { viewModel.clearDiagnostics() }
+                )
+            }
+
+            state.systemCheckText?.let { snapshot ->
+                DumpPane(
+                    title = "System state (shell)",
+                    text = snapshot,
+                    onHide = { viewModel.clearSystemCheck() }
+                )
             }
 
             state.configResult?.let { result ->
@@ -475,6 +467,44 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DumpPane(title: String, text: String, onHide: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        color = Color(0xFF263238),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onHide) {
+                    Text("Hide", fontSize = 11.sp, color = Color(0xFF80CBC4))
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 240.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = text,
+                    color = Color(0xFFB0BEC5),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
             }
         }
     }

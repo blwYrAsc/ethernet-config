@@ -125,6 +125,31 @@ class MainViewModel(
         _uiState.update { it.copy(diagnosticsText = null) }
     }
 
+    fun runSystemCheck() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(systemCheckRunning = true, systemCheckText = null) }
+
+            val iface = _uiState.value.selectedInterface
+                ?: _uiState.value.networkStatus?.interfaceName
+
+            val text = try {
+                if (iface.isNullOrBlank()) {
+                    "No interface selected"
+                } else {
+                    ShizukuNetworkManager(context).systemCheck(iface)
+                }
+            } catch (t: Throwable) {
+                "SYSTEM CHECK FAILED: ${t.javaClass.simpleName}: ${t.message}"
+            }
+
+            _uiState.update { it.copy(systemCheckRunning = false, systemCheckText = text) }
+        }
+    }
+
+    fun clearSystemCheck() {
+        _uiState.update { it.copy(systemCheckText = null) }
+    }
+
     // --- Toolbox Logic ---
 
     fun startContinuousPing(host: String) {
@@ -364,7 +389,9 @@ class MainViewModel(
         val discoveredHosts: List<DiscoveredHost> = emptyList(),
         val scanMode: EthernetHelper.ScanMode = EthernetHelper.ScanMode.QUICK,
         val diagnosticsText: String? = null,
-        val diagnosticsRunning: Boolean = false
+        val diagnosticsRunning: Boolean = false,
+        val systemCheckText: String? = null,
+        val systemCheckRunning: Boolean = false
     ) {
         val scanProgressPercent: Int get() = (scanProgress * 100).toInt()
     }

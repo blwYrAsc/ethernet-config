@@ -77,6 +77,11 @@ class NetworkManagementUserService : Binder() {
                     ethernetEnable(iface)
                 }
 
+                OP_SYSTEM_CHECK -> {
+                    val iface = requireNotNull(data.readString())
+                    systemCheck(iface)
+                }
+
                 else -> replyError("UNKNOWN_OP", "onTransact", "Unknown operation: $op")
             }
 
@@ -325,6 +330,55 @@ class NetworkManagementUserService : Binder() {
             appendLine("RESULT=OK")
             appendLine("STAGE=enableInterface")
             appendLine("INFO=enableInterface invoked for $iface")
+        }
+    }
+
+    /**
+     * Compact system-side snapshot for the app UI: address, routes on the interface,
+     * the Ethernet tracker state and whether ConnectivityService sees the network.
+     * Runs as the shell user, so the app does not need Termux to read dumpsys.
+     */
+    private fun systemCheck(iface: String): String {
+        validateInterface(iface)
+
+        val commands = listOf(
+            "ip -4 addr show dev $iface",
+            "ip route show dev $iface",
+            "dumpsys ethernet | grep -iE 'IP Configurations|Network Capabilities|Tracking interfaces|networkAgent|LinkProperties|up: (true|false)'",
+            "dumpsys connectivity | grep -m 6 -iE 'Active default network|Ethernet CONNECTED'",
+            "cmd ethernet",
+            "settings list global | grep -i ethernet | head -n 10"
+        )
+
+        val output = StringBuilder()
+        output.appendLine("RESULT=OK")
+        output.appendLine("STAGE=systemCheck")
+
+        commands.forEach { command ->
+            output.appendLine("### $command")
+            output.append(runShell(command))
+            output.appendLine()
+        }
+
+        return output.toString()
+    }
+
+    private fun runShell(command: String): String {
+        return try {
+            val process = ProcessBuilder("sh", "-c", command)
+                .redirectErrorStream(true)
+                .start()
+
+            val text = process.inputStream.bufferedReader().use { it.readText() }
+            process.waitFor()
+
+            text.lineSequence()
+                .filter { it.isNotBlank() }
+                .take(24)
+                .joinToString("\n") { it.take(400) }
+        } catch (t: Throwable) {
+            Log.e(TAG, "shell failed: $command", t)
+            "failed: ${t.javaClass.simpleName}: ${t.message}"
         }
     }
 
@@ -706,5 +760,6 @@ class NetworkManagementUserService : Binder() {
         const val OP_ETHERNET_SET_CONFIG = 5
         const val OP_ETHERNET_SET_DHCP = 6
         const val OP_ETHERNET_ENABLE = 7
+        const val OP_SYSTEM_CHECK = 8
     }
 }
