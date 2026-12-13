@@ -200,11 +200,13 @@ class EthernetHelper(private val context: Context) {
                 reply.gateway.isNotBlank(),
                 reply.gateway.ifBlank { "not reported by service" }
             )
-            stages += Stage(
-                "DNS",
-                reply.dns.isNotBlank(),
-                reply.dns.ifBlank { "not reported by service" }
-            )
+            if (dns.isNotBlank()) {
+                stages += Stage(
+                    "DNS",
+                    reply.dns.isNotBlank(),
+                    reply.dns.ifBlank { "not reported by service" }
+                )
+            }
 
             var registered = awaitEthernetRegistration(iface)
 
