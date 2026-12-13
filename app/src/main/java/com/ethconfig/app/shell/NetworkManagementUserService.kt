@@ -84,6 +84,12 @@ class NetworkManagementUserService : Binder() {
 
                 OP_CLEAR_LOGS -> clearLogs()
 
+                OP_PING -> {
+                    val host = requireNotNull(data.readString())
+                    val count = data.readInt()
+                    pingHost(host, count)
+                }
+
                 else -> replyError("UNKNOWN_OP", "onTransact", "Unknown operation: $op")
             }
 
@@ -376,6 +382,50 @@ class NetworkManagementUserService : Binder() {
             appendLine("RESULT=OK")
             appendLine("STAGE=clearLogs")
             appendLine("INFO=${if (output.isBlank()) "logcat cleared" else output}")
+        }
+    }
+
+    /**
+     * ICMP ping executed by the shell user. Java's InetAddress.isReachable() is
+     * unreliable for this: it falls back to TCP echo, which a router usually refuses,
+     * so a reachable gateway would look dead.
+     */
+    private fun pingHost(host: String, count: Int): String {
+        require(host.matches(Regex("[A-Za-z0-9.:_-]{1,64}"))) {
+            "Invalid host"
+        }
+
+        val packets = count.coerceIn(1, 10)
+        val output = runShell("ping -c $packets -W 2 $host")
+
+        val sent = Regex("(\\d+) packets transmitted").find(output)
+            ?.groupValues?.get(1)?.toIntOrNull()
+            ?: packets
+
+        val received = Regex("(\\d+) received").find(output)
+            ?.groupValues?.get(1)?.toIntOrNull()
+            ?: 0
+
+        val loss = Regex("([0-9.]+)% packet loss").find(output)
+            ?.groupValues?.get(1)
+            ?.toDoubleOrNull()
+            ?.toInt()
+            ?: if (sent > 0) (100 * (sent - received) / sent) else 100
+
+        val rtt = Regex("time=([0-9.]+) ms").findAll(output)
+            .mapNotNull { it.groupValues[1].toDoubleOrNull() }
+            .minOrNull()
+
+        return buildString {
+            appendLine("RESULT=OK")
+            appendLine("STAGE=ping")
+            appendLine("HOST=$host")
+            appendLine("SENT=$sent")
+            appendLine("RECEIVED=$received")
+            appendLine("LOSS=$loss")
+            appendLine("RTT=${rtt ?: ""}")
+            append("RAW=")
+            append(output.lineSequence().take(8).joinToString(" | "))
         }
     }
 
@@ -778,5 +828,6 @@ class NetworkManagementUserService : Binder() {
         const val OP_ETHERNET_ENABLE = 7
         const val OP_SYSTEM_CHECK = 8
         const val OP_CLEAR_LOGS = 9
+        const val OP_PING = 10
     }
 }

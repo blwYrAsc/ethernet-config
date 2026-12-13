@@ -117,6 +117,13 @@ class ShizukuNetworkManager(context: Context) {
     suspend fun clearLogs(): String =
         transact(OP_CLEAR_LOGS) { }
 
+    suspend fun pingHost(host: String, count: Int = 4): ServiceReply = parse(
+        transact(OP_PING) { data ->
+            data.writeString(host)
+            data.writeInt(count)
+        }
+    )
+
     suspend fun inspectEthernetApi(): String =
         transact(OP_DIAGNOSTICS) { }
 
@@ -289,6 +296,9 @@ class ShizukuNetworkManager(context: Context) {
 
         private const val OP_CLEAR_LOGS =
             NetworkManagementUserService.OP_CLEAR_LOGS
+
+        private const val OP_PING =
+            NetworkManagementUserService.OP_PING
 
         fun parse(raw: String): ServiceReply {
             var kind = "UNKNOWN"

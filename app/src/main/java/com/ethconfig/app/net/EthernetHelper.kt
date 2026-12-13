@@ -114,6 +114,23 @@ class EthernetHelper(private val context: Context) {
         return isEthernetNetworkRegistered(interfaceName)
     }
 
+    private fun isSameSubnet(ip: String, gateway: String, prefixLength: Int): Boolean {
+        return try {
+            val ipBytes = InetAddress.getByName(ip).address
+            val gatewayBytes = InetAddress.getByName(gateway).address
+
+            if (ipBytes.size != 4 || gatewayBytes.size != 4) return false
+
+            val mask = if (prefixLength <= 0) 0 else (-1 shl (32 - prefixLength))
+            val ipInt = ipBytes.fold(0) { acc, byte -> (acc shl 8) or (byte.toInt() and 0xFF) }
+            val gatewayInt = gatewayBytes.fold(0) { acc, byte -> (acc shl 8) or (byte.toInt() and 0xFF) }
+
+            (ipInt and mask) == (gatewayInt and mask)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     fun getNetworkStatus(): NetworkStatus {
         val activeNetwork = connectivityManager.activeNetwork
         val activeLinkProps = connectivityManager.getLinkProperties(activeNetwork)
@@ -155,6 +172,14 @@ class EthernetHelper(private val context: Context) {
 
         val manager = ShizukuNetworkManager(context)
         val stages = mutableListOf<Stage>()
+
+        if (gateway.isNotBlank()) {
+            stages += Stage(
+                "Gateway in subnet",
+                isSameSubnet(ip, gateway, prefixLength),
+                "gateway $gateway vs $ip/$prefixLength"
+            )
+        }
 
         val reply = try {
             manager.ethernetSetStaticConfig(iface, ip, prefixLength, gateway, dns, "")
@@ -372,6 +397,25 @@ class EthernetHelper(private val context: Context) {
     }
 
     suspend fun ping(host: String, timeoutMs: Int = 2000): PingResult = withContext(Dispatchers.IO) {
+        // Real ICMP through the shell user: InetAddress.isReachable() falls back to
+        // TCP echo, which routers usually refuse, so a live gateway would look dead.
+        val shellReply = try {
+            ShizukuNetworkManager(context).pingHost(host, count = 1)
+        } catch (e: Exception) {
+            Log.e(TAG, "shell ping failed, falling back to Java", e)
+            null
+        }
+
+        if (shellReply != null && shellReply.ok) {
+            val received = shellReply.fields["RECEIVED"]?.toIntOrNull() ?: 0
+            val rtt = shellReply.fields["RTT"]?.toDoubleOrNull()?.toLong() ?: 0L
+            return@withContext if (received > 0) {
+                PingResult(true, rtt, null)
+            } else {
+                PingResult(false, 0, "100% packet loss")
+            }
+        }
+
         try {
             val addr = InetAddress.getAllByName(host).firstOrNull { it is java.net.Inet4Address }
                 ?: return@withContext PingResult(false, 0, "No IPv4")
@@ -380,6 +424,27 @@ class EthernetHelper(private val context: Context) {
             val elapsed = System.currentTimeMillis() - startTime
             PingResult(reachable, elapsed, if (!reachable) "Timeout" else null)
         } catch (e: Exception) { PingResult(false, 0, e.message) }
+    }
+
+    /** Multi-packet ICMP summary for the gateway diagnostic card. */
+    suspend fun pingDetailed(host: String, count: Int = 4): String {
+        val reply = try {
+            ShizukuNetworkManager(context).pingHost(host, count)
+        } catch (e: Exception) {
+            return "failed: ${e.message ?: e.javaClass.simpleName}"
+        }
+
+        if (!reply.ok) return "failed: ${reply.describeFailure()}"
+
+        val sent = reply.fields["SENT"] ?: "?"
+        val received = reply.fields["RECEIVED"] ?: "0"
+        val loss = reply.fields["LOSS"] ?: "?"
+        val rtt = reply.fields["RTT"].orEmpty()
+
+        return buildString {
+            append("$received/$sent replies, loss $loss%")
+            if (rtt.isNotBlank()) append(", RTT $rtt ms")
+        }
     }
 
     suspend fun scanPorts(host: String, ports: List<Int> = COMMON_PORTS): List<ServiceInfo> = withContext(Dispatchers.IO) {

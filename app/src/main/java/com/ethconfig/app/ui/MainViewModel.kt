@@ -163,6 +163,24 @@ class MainViewModel(
         }
     }
 
+    fun pingGateway(gateway: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(pingGatewayRunning = true, pingGatewayResult = null) }
+
+            val target = gateway.trim().ifBlank {
+                _uiState.value.networkStatus?.gateway.orEmpty()
+            }
+
+            val text = if (target.isBlank()) {
+                "Enter the gateway address first"
+            } else {
+                "$target: " + ethernetHelper.pingDetailed(target, count = 4)
+            }
+
+            _uiState.update { it.copy(pingGatewayRunning = false, pingGatewayResult = text) }
+        }
+    }
+
     // --- Toolbox Logic ---
 
     fun startContinuousPing(host: String) {
@@ -404,7 +422,9 @@ class MainViewModel(
         val diagnosticsText: String? = null,
         val diagnosticsRunning: Boolean = false,
         val systemCheckText: String? = null,
-        val systemCheckRunning: Boolean = false
+        val systemCheckRunning: Boolean = false,
+        val pingGatewayResult: String? = null,
+        val pingGatewayRunning: Boolean = false
     ) {
         val scanProgressPercent: Int get() = (scanProgress * 100).toInt()
     }

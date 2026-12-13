@@ -416,6 +416,27 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                 }
             }
 
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = { viewModel.pingGateway(gateway.trim()) },
+                    enabled = !state.pingGatewayRunning
+                ) {
+                    if (state.pingGatewayRunning) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text("📡 Ping gateway", fontSize = 12.sp)
+                }
+                state.pingGatewayResult?.let { result ->
+                    Text(
+                        text = result,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
             state.diagnosticsText?.let { diagnostics ->
                 DumpPane(
                     title = "IEthernetManager reflection dump",
