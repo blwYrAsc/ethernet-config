@@ -360,6 +360,12 @@ class NetworkManagementUserService : Binder() {
             "cat /proc/sys/net/ipv4/ip_unprivileged_port_start",
             "grep -E '^(Uid|CapEff|CapPrm)' /proc/self/status",
             "getprop | grep -iE 'dhcp|ethernet' | head -n 8",
+            "service list | grep -iE 'miui|network|ethernet|dns|tether' | head -n 25",
+            "dumpsys package com.ethconfig.app | grep -E 'granted=true' | head -n 40",
+            "cmd connectivity help 2>&1 | head -n 30",
+            "cmd tethering help 2>&1 | head -n 20",
+            "ls -lZ /data/misc/ethernet 2>&1",
+            "device_config list connectivity 2>&1 | head -n 25",
             "logcat -d -s DhcpClient:V | tail -n 15",
             "logcat -d -s NetCfg:E | grep -E 'RESULT=|STAGE=|built config|Operation=|MESSAGE=' | tail -n 30"
         )
