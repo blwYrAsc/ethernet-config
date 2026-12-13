@@ -359,6 +359,10 @@ class NetworkManagementUserService : Binder() {
             "cmd ethernet",
             "dumpsys package com.android.settings | grep -iE 'ethernet' | head -n 6",
             "settings list global | grep -i ethernet | head -n 10",
+            "cat /proc/sys/net/ipv4/ip_unprivileged_port_start",
+            "grep -E '^(Uid|CapEff|CapPrm)' /proc/self/status",
+            "getprop | grep -iE 'dhcp|ethernet' | head -n 8",
+            "logcat -d -s DhcpClient:V | tail -n 15",
             "logcat -d -s NetCfg:E | grep -E 'RESULT=|STAGE=|built config|Operation=|MESSAGE=' | tail -n 30"
         )
 
