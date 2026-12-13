@@ -376,7 +376,27 @@ class NetworkManagementUserService : Binder() {
             output.appendLine()
         }
 
+        output.appendLine("### INetworkManagementService methods")
+        output.appendLine(networkManagementApiSummary())
+
         return output.toString()
+    }
+
+    /**
+     * The legacy INMS accepted our setInterfaceConfig without NETWORK_STACK, so its
+     * remaining surface decides whether a default route can be installed at all.
+     */
+    private fun networkManagementApiSummary(): String {
+        return try {
+            val api = Class.forName("android.os.INetworkManagementService")
+            api.declaredMethods
+                .map { it.name }
+                .distinct()
+                .sorted()
+                .joinToString(",")
+        } catch (t: Throwable) {
+            "unavailable: ${t.javaClass.simpleName}: ${t.message}"
+        }
     }
 
     private fun clearLogs(): String {
