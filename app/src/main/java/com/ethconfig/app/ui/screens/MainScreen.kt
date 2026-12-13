@@ -1,5 +1,8 @@
 package com.ethconfig.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.http.SslError
 import android.webkit.SslErrorHandler
 import android.webkit.WebView
@@ -15,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -24,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -474,6 +479,8 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
 
 @Composable
 private fun DumpPane(title: String, text: String, onHide: () -> Unit) {
+    val context = LocalContext.current
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -490,6 +497,12 @@ private fun DumpPane(title: String, text: String, onHide: () -> Unit) {
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText(title, text))
+                }) {
+                    Text("Copy", fontSize = 11.sp, color = Color(0xFF80CBC4))
+                }
                 TextButton(onClick = onHide) {
                     Text("Hide", fontSize = 11.sp, color = Color(0xFF80CBC4))
                 }
@@ -499,12 +512,14 @@ private fun DumpPane(title: String, text: String, onHide: () -> Unit) {
                     .heightIn(max = 240.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                Text(
-                    text = text,
-                    color = Color(0xFFB0BEC5),
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace
-                )
+                SelectionContainer {
+                    Text(
+                        text = text,
+                        color = Color(0xFFB0BEC5),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
             }
         }
     }
