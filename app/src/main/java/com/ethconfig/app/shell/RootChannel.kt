@@ -26,11 +26,13 @@ object RootChannel {
     private val SU_CANDIDATES = listOf(
         "/system/bin/su",
         "/system/xbin/su",
+        "/sbin/su",
+        "/su/bin/su",
         "/debug_ramdisk/su",
+        "/debug_ramdisk/ksu/bin/su",
         "/data/adb/ksu/bin/su",
         "/data/adb/ap/bin/su",
-        "/data/adb/magisk/su",
-        "/su/bin/su"
+        "/data/adb/magisk/su"
     )
 
     private val APP_PROCESS_CANDIDATES = listOf(
@@ -41,12 +43,32 @@ object RootChannel {
 
     private val SAFE_ARG = Regex("[A-Za-z0-9_.:-]{1,64}")
 
-    fun suBinary(): String? = SU_CANDIDATES.firstOrNull { path ->
+    private fun candidatePaths(): List<String> {
+        val paths = LinkedHashSet<String>()
+        paths += SU_CANDIDATES
+        // Also honour PATH of this process, skipping the Android virtualization su
+        // (/apex/com.android.virt/bin/su) which belongs to a closed socket.
+        System.getenv("PATH").orEmpty().split(":").forEach { dir ->
+            if (dir.isNotBlank() && !dir.contains("virt")) paths += "$dir/su"
+        }
+        return paths.toList()
+    }
+
+    fun suBinary(): String? = candidatePaths().firstOrNull { path ->
         try {
             File(path).let { it.exists() && it.canExecute() }
         } catch (e: Exception) {
             false
         }
+    }
+
+    /** Short description of where su was looked for; shown in the result card when absent. */
+    fun diagnostics(): String {
+        val checked = SU_CANDIDATES.joinToString(", ") { path ->
+            val file = File(path)
+            "$path=${if (file.exists()) (if (file.canExecute()) "exec" else "noexec") else "absent"}"
+        }
+        return "su not found. $checked. PATH=${System.getenv("PATH")}"
     }
 
     private fun appProcess(): String = APP_PROCESS_CANDIDATES.firstOrNull { File(it).exists() }

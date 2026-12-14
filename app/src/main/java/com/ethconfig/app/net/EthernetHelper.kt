@@ -196,6 +196,10 @@ class EthernetHelper(private val context: Context) {
         // so the system itself applies address, default route and DNS. Shizuku is optional.
         var rootFailure: ShizukuNetworkManager.ServiceReply? = null
 
+        if (!RootChannel.isAvailable()) {
+            stages += Stage("Root shell", false, RootChannel.diagnostics())
+        }
+
         if (RootChannel.isAvailable()) {
             val rootReply = try {
                 RootChannel.setStaticConfig(context, iface, ip, prefixLength, gateway, dns, "")
@@ -444,6 +448,10 @@ class EthernetHelper(private val context: Context) {
 
         // Same order as setStaticIp: try UID 0 first when root is available.
         var rootFailure: ShizukuNetworkManager.ServiceReply? = null
+
+        if (!RootChannel.isAvailable()) {
+            stages += Stage("Root shell", false, RootChannel.diagnostics())
+        }
 
         if (RootChannel.isAvailable()) {
             val rootReply = try {
