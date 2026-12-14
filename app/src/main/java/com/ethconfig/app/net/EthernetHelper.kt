@@ -6,6 +6,7 @@ import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.util.Log
 import com.ethconfig.app.shell.ShizukuNetworkManager
+import com.ethconfig.app.shell.RootChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -258,6 +259,89 @@ class EthernetHelper(private val context: Context) {
                 reply.describeFailure()
             )
 
+            if (RootChannel.isAvailable()) {
+                val rootReply = try {
+                    RootChannel.setStaticConfig(context, iface, ip, prefixLength, gateway, dns, "")
+                } catch (e: Exception) {
+                    Log.e(TAG, "root setConfiguration failed", e)
+                    ShizukuNetworkManager.parse(
+                        "RESULT=ERROR\nSTAGE=root\nMESSAGE=${e.message ?: e.javaClass.simpleName}"
+                    )
+                }
+
+                if (rootReply.ok) {
+                    val appliedIp = rootReply.ip.ifBlank { "$ip/$prefixLength" }
+                    stages += Stage(
+                        "setConfiguration as UID 0 (root)",
+                        true,
+                        "accepted by EthernetManagerService"
+                    )
+                    stages += Stage("IPv4 applied", true, appliedIp)
+                    stages += Stage(
+                        "Gateway",
+                        rootReply.gateway.isNotBlank(),
+                        rootReply.gateway.ifBlank { "not reported by service" }
+                    )
+                    if (dns.isNotBlank()) {
+                        stages += Stage(
+                            "DNS",
+                            rootReply.dns.isNotBlank(),
+                            rootReply.dns.ifBlank { "not reported by service" }
+                        )
+                    }
+
+                    val registered = awaitEthernetRegistration(iface, attempts = 8, intervalMs = 700L)
+                    val linkProperties = getEthernetLinkProperties(iface)
+                    val hasGatewayRoute = linkProperties?.routes?.any {
+                        it.isDefaultRoute && it.gateway is java.net.Inet4Address
+                    } == true
+                    val hasSystemDns = !linkProperties?.dnsServers.isNullOrEmpty()
+
+                    stages += Stage(
+                        "Android network registered",
+                        registered,
+                        if (registered) "ConnectivityService has Ethernet network on $iface"
+                        else "no Ethernet NetworkAgent found"
+                    )
+                    stages += Stage(
+                        "Default route in LinkProperties",
+                        hasGatewayRoute,
+                        linkProperties?.routes
+                            ?.firstOrNull { it.isDefaultRoute }?.toString()
+                            ?: "default route not reported yet"
+                    )
+                    if (dns.isNotBlank()) {
+                        stages += Stage(
+                            "DNS in LinkProperties",
+                            hasSystemDns,
+                            linkProperties?.dnsServers?.joinToString(",") ?: ""
+                        )
+                    }
+
+                    val message = if (registered) {
+                        buildString {
+                            append("Ethernet network configured via root: $appliedIp, gw ${rootReply.gateway.ifBlank { gateway }}")
+                            if (dns.isNotBlank()) append(", DNS ${rootReply.dns.ifBlank { dns }}")
+                        }
+                    } else {
+                        "Configuration accepted via root ($appliedIp), but Android did not register the network yet"
+                    }
+
+                    return ConfigResult(
+                        success = registered,
+                        code = if (registered) "" else "NOT_REGISTERED",
+                        message = message,
+                        stages = stages
+                    )
+                } else {
+                    stages += Stage(
+                        "setConfiguration as UID 0 (root)",
+                        false,
+                        rootReply.describeFailure()
+                    )
+                }
+            }
+
             val fallback = try {
                 manager.setStaticIpv4(iface, ip, prefixLength)
             } catch (e: Exception) {
@@ -377,6 +461,41 @@ class EthernetHelper(private val context: Context) {
 
         if (reply.securityDenied) {
             stages += Stage("IEthernetManager.setConfiguration(DHCP)", false, reply.describeFailure())
+
+            if (RootChannel.isAvailable()) {
+                val rootReply = try {
+                    RootChannel.setDhcp(context, iface)
+                } catch (e: Exception) {
+                    Log.e(TAG, "root setDhcp failed", e)
+                    ShizukuNetworkManager.parse(
+                        "RESULT=ERROR\nSTAGE=root\nMESSAGE=${e.message ?: e.javaClass.simpleName}"
+                    )
+                }
+
+                if (rootReply.ok) {
+                    stages += Stage(
+                        "DHCP requested as UID 0 (root)",
+                        true,
+                        rootReply.assignment.ifBlank { "DHCP" }
+                    )
+                    stages += Stage(
+                        "IPv4 lease",
+                        false,
+                        "waiting for DHCP: reconnect the cable or wait a few seconds"
+                    )
+                    return ConfigResult(
+                        true, "",
+                        "DHCP requested on $iface through EthernetManager as root",
+                        stages
+                    )
+                } else {
+                    stages += Stage(
+                        "DHCP request as UID 0 (root)",
+                        false,
+                        rootReply.describeFailure()
+                    )
+                }
+            }
 
             val fallback = try {
                 manager.clearInterfaceAddresses(iface)

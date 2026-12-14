@@ -300,6 +300,7 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
     var ip by remember { mutableStateOf("") }
     var prefix by remember { mutableStateOf("24") }
     var gateway by remember { mutableStateOf("") }
+    var dns by remember { mutableStateOf("") }
 
     val context = LocalContext.current
 
@@ -308,6 +309,7 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
             ip = it.ip
             prefix = it.prefixLength.toString()
             gateway = it.gateway
+            dns = it.dns
         }
     }
 
@@ -373,6 +375,16 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                 )
             }
 
+            OutlinedTextField(
+                value = dns,
+                onValueChange = { dns = it },
+                label = { Text("DNS (optional)") },
+                placeholder = { Text("e.g. 8.8.8.8") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+            )
+
             Spacer(Modifier.height(20.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -382,7 +394,7 @@ private fun IpConfigCard(state: MainViewModel.UiState, viewModel: MainViewModel)
                             ip = ip.trim(),
                             prefixLength = prefix.trim().toIntOrNull() ?: 24,
                             gateway = gateway.trim(),
-                            dns = ""
+                            dns = dns.trim()
                         )
                     },
                     enabled = !state.configuring,
